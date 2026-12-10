@@ -1,0 +1,16 @@
+<resources>
+    <style name="LaunchTheme" parent="android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">#10131A</item>
+        <item name="android:statusBarColor">#10131A</item>
+        <item name="android:navigationBarColor">#10131A</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.Hiyori" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#10131A</item>
+        <item name="android:navigationBarColor">#10131A</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

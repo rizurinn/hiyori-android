@@ -1,0 +1,119 @@
+package dev.rizurinn.hiyori.data
+
+import android.content.Context
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Small local-first store for the alpha. It keeps settings, cards, and playback
+ * positions without introducing a migration-sensitive database before the models settle.
+ * Room will replace this implementation when media-library persistence lands.
+ */
+class LocalStore(context: Context) {
+    private val preferences = context.getSharedPreferences("hiyori_local_store", Context.MODE_PRIVATE)
+
+    fun loadLanguage(): StudyLanguage = runCatching {
+        StudyLanguage.valueOf(preferences.getString(KEY_LANGUAGE, StudyLanguage.JAPANESE.name).orEmpty())
+    }.getOrDefault(StudyLanguage.JAPANESE)
+
+    fun saveLanguage(language: StudyLanguage) {
+        preferences.edit().putString(KEY_LANGUAGE, language.name).apply()
+    }
+
+    fun loadPauseOnLookup(): Boolean = preferences.getBoolean(KEY_PAUSE_ON_LOOKUP, true)
+
+    fun savePauseOnLookup(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_PAUSE_ON_LOOKUP, enabled).apply()
+    }
+
+    fun loadSubtitleOffsetMs(): Long = preferences.getLong(KEY_SUBTITLE_OFFSET, 0L)
+
+    fun saveSubtitleOffsetMs(offsetMs: Long) {
+        preferences.edit().putLong(KEY_SUBTITLE_OFFSET, offsetMs).apply()
+    }
+
+    fun loadSubtitleScale(): Float = preferences.getFloat(KEY_SUBTITLE_SCALE, 1f).coerceIn(0.75f, 2f)
+
+    fun saveSubtitleScale(scale: Float) {
+        preferences.edit().putFloat(KEY_SUBTITLE_SCALE, scale.coerceIn(0.75f, 2f)).apply()
+    }
+
+    fun loadSubtitleBottomPadding(): Float =
+        preferences.getFloat(KEY_SUBTITLE_BOTTOM_PADDING, 0.08f).coerceIn(0.02f, 0.45f)
+
+    fun saveSubtitleBottomPadding(padding: Float) {
+        preferences.edit().putFloat(KEY_SUBTITLE_BOTTOM_PADDING, padding.coerceIn(0.02f, 0.45f)).apply()
+    }
+
+    fun loadPlaybackSpeed(): Float = preferences.getFloat(KEY_PLAYBACK_SPEED, 1f).coerceIn(0.25f, 3f)
+
+    fun savePlaybackSpeed(speed: Float) {
+        preferences.edit().putFloat(KEY_PLAYBACK_SPEED, speed.coerceIn(0.25f, 3f)).apply()
+    }
+
+    fun loadPlayerVolume(): Float = preferences.getFloat(KEY_PLAYER_VOLUME, 1f).coerceIn(0f, 1f)
+
+    fun savePlayerVolume(volume: Float) {
+        preferences.edit().putFloat(KEY_PLAYER_VOLUME, volume.coerceIn(0f, 1f)).apply()
+    }
+
+    fun loadSeekIntervalMs(): Long = preferences.getLong(KEY_SEEK_INTERVAL, 10_000L).coerceIn(5_000L, 30_000L)
+
+    fun saveSeekIntervalMs(intervalMs: Long) {
+        preferences.edit().putLong(KEY_SEEK_INTERVAL, intervalMs.coerceIn(5_000L, 30_000L)).apply()
+    }
+
+    fun loadCards(): List<MiningCard> = runCatching {
+        val array = JSONArray(preferences.getString(KEY_CARDS, "[]"))
+        buildList {
+            for (index in 0 until array.length()) {
+                val item = array.getJSONObject(index)
+                add(
+                    MiningCard(
+                        expression = item.getString("expression"),
+                        reading = item.optString("reading"),
+                        meaning = item.optString("meaning"),
+                        sentence = item.optString("sentence"),
+                        language = StudyLanguage.valueOf(item.getString("language")),
+                        sourceTitle = item.optString("sourceTitle"),
+                        timestampMs = item.optLong("timestampMs"),
+                    ),
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveCards(cards: List<MiningCard>) {
+        val array = JSONArray(CardExport.fromJson(CardExport.toJson(cards)).map { card ->
+            JSONObject()
+                .put("expression", card.expression)
+                .put("reading", card.reading)
+                .put("meaning", card.meaning)
+                .put("sentence", card.sentence)
+                .put("language", card.language.name)
+                .put("sourceTitle", card.sourceTitle)
+                .put("timestampMs", card.timestampMs)
+        })
+        preferences.edit().putString(KEY_CARDS, array.toString()).apply()
+    }
+
+    fun loadPlaybackPosition(uri: Uri): Long = preferences.getLong(positionKey(uri), 0L)
+
+    fun savePlaybackPosition(uri: Uri, positionMs: Long) {
+        preferences.edit().putLong(positionKey(uri), positionMs.coerceAtLeast(0L)).apply()
+    }
+
+    private fun positionKey(uri: Uri): String = "position_${uri.toString().hashCode()}"
+
+    private companion object {
+        const val KEY_LANGUAGE = "study_language"
+        const val KEY_PAUSE_ON_LOOKUP = "pause_on_lookup"
+        const val KEY_SUBTITLE_OFFSET = "subtitle_offset_ms"
+        const val KEY_SUBTITLE_SCALE = "subtitle_scale"
+        const val KEY_SUBTITLE_BOTTOM_PADDING = "subtitle_bottom_padding"
+        const val KEY_PLAYBACK_SPEED = "playback_speed"
+        const val KEY_PLAYER_VOLUME = "player_volume"
+        const val KEY_SEEK_INTERVAL = "seek_interval_ms"
+        const val KEY_CARDS = "mining_cards"
+    }
+}

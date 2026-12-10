@@ -1,0 +1,48 @@
+# Android / Gradle
+.gradle/
+.kotlin/
+**/build/
+local.properties
+*.apk
+*.aab
+*.apks
+*.idsig
+
+# Signing credentials
+*.jks
+*.keystore
+keystore.properties
+key.properties
+
+# Flutter / Dart
+.dart_tool/
+.pub/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+**/.android/
+**/.ios/
+*.symbols
+*.map.json
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# OS and temporary files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Test and tooling output
+coverage/
+reports/

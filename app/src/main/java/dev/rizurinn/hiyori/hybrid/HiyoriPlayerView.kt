@@ -1,0 +1,376 @@
+package dev.rizurinn.hiyori.hybrid
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
+import android.util.TypedValue
+import android.view.View
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerView
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMessageCodec
+import io.flutter.plugin.platform.PlatformView
+import io.flutter.plugin.platform.PlatformViewFactory
+
+@androidx.annotation.OptIn(UnstableApi::class)
+class HiyoriPlayerViewFactory(
+    private val context: Context,
+    private val messenger: BinaryMessenger,
+) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+    override fun create(context: Context, viewId: Int, args: Any?): PlatformView = HiyoriPlayerView(
+        context = context,
+        messenger = messenger,
+        viewId = viewId,
+        creationParams = args as? Map<*, *>,
+    )
+
+    companion object {
+        const val VIEW_TYPE = "dev.rizurinn.hiyori/player"
+    }
+}
+
+@UnstableApi
+private class HiyoriPlayerView(
+    context: Context,
+    messenger: BinaryMessenger,
+    viewId: Int,
+    creationParams: Map<*, *>?,
+) : PlatformView, MethodChannel.MethodCallHandler {
+    private val player = ExoPlayer.Builder(context).build()
+    private val playerView = PlayerView(context).apply {
+        player = this@HiyoriPlayerView.player
+        useController = false
+        subtitleView?.visibility = View.VISIBLE
+        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        keepScreenOn = true
+    }
+    private val channel = MethodChannel(messenger, "dev.rizurinn.hiyori/player/$viewId")
+    private var currentUri: String? = null
+    private var externalSubtitle: SubtitleSource? = null
+    private var resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+    private var selectedTextTrack: TrackKey? = null
+    private var textTracksDisabled = false
+    private var subtitleScale = DEFAULT_SUBTITLE_SCALE
+    private var subtitleBottomPadding = DEFAULT_SUBTITLE_BOTTOM_PADDING
+
+    init {
+        channel.setMethodCallHandler(this)
+        applySubtitleStyle()
+        player.addListener(
+            object : Player.Listener {
+                override fun onTracksChanged(tracks: Tracks) {
+                    selectedTextTrack = findSelectedTextTrack()
+                    updateSubtitleViewVisibility()
+                }
+            },
+        )
+        creationParams?.get("uri")?.toString()?.takeIf(String::isNotBlank)?.let { setMedia(it, 0L) }
+    }
+
+    override fun getView(): View = playerView
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        runCatching {
+            val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any?>()
+            when (call.method) {
+                "setMedia" -> setMedia(
+                    args["uri"]?.toString().orEmpty(),
+                    (args["resumeMs"] as? Number)?.toLong() ?: 0L,
+                )
+                "setExternalSubtitle" -> setExternalSubtitle(
+                    uri = args["uri"]?.toString(),
+                    mimeType = args["mimeType"]?.toString(),
+                    language = args["language"]?.toString(),
+                    label = args["label"]?.toString(),
+                )
+                "clearExternalSubtitle" -> {
+                    externalSubtitle = null
+                    selectedTextTrack = null
+                    textTracksDisabled = false
+                    updateSubtitleViewVisibility()
+                    rebuildMedia(player.currentPosition, player.playWhenReady)
+                }
+                "play" -> player.play()
+                "pause" -> player.pause()
+                "togglePlayPause" -> if (player.isPlaying) player.pause() else player.play()
+                "seekTo" -> player.seekTo((args["positionMs"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L)
+                "seekBy" -> player.seekTo(
+                    (player.currentPosition + ((args["deltaMs"] as? Number)?.toLong() ?: 0L))
+                        .coerceIn(0L, safeDuration()),
+                )
+                "setSpeed" -> {
+                    val speed = ((args["speed"] as? Number)?.toFloat() ?: 1f).coerceIn(0.25f, 3f)
+                    player.playbackParameters = PlaybackParameters(speed)
+                }
+                "setVolume" -> player.volume = ((args["volume"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
+                "cycleResizeMode" -> {
+                    resizeMode = when (resizeMode) {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                    playerView.resizeMode = resizeMode
+                    resizeModeName()
+                }
+                "setResizeMode" -> {
+                    resizeMode = when (args["mode"]?.toString()?.uppercase()) {
+                        "ZOOM" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        "FILL" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                    playerView.resizeMode = resizeMode
+                }
+                "getTextTracks" -> textTracksPayload()
+                "selectTextTrack" -> selectTextTrack(
+                    (args["groupIndex"] as? Number)?.toInt() ?: -1,
+                    (args["trackIndex"] as? Number)?.toInt() ?: -1,
+                )
+                "disableTextTracks" -> {
+                    textTracksDisabled = true
+                    player.trackSelectionParameters = player.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .build()
+                    selectedTextTrack = null
+                    updateSubtitleViewVisibility()
+                }
+                "setSubtitleViewEnabled" -> {
+                    // Kept for channel compatibility. Visibility is derived from the selected source:
+                    // embedded tracks use Media3, while parsed external files use Hiyori's overlay.
+                    updateSubtitleViewVisibility(args["enabled"] != false)
+                }
+                "setSubtitleStyle" -> {
+                    subtitleScale = ((args["scale"] as? Number)?.toFloat() ?: DEFAULT_SUBTITLE_SCALE)
+                        .coerceIn(0.75f, 2f)
+                    subtitleBottomPadding =
+                        ((args["bottomPadding"] as? Number)?.toFloat() ?: DEFAULT_SUBTITLE_BOTTOM_PADDING)
+                            .coerceIn(0.02f, 0.45f)
+                    applySubtitleStyle()
+                }
+                "getState" -> statePayload()
+                else -> return result.notImplemented()
+            }
+        }.onSuccess(result::success).onFailure {
+            result.error("PLAYER", it.message ?: it.javaClass.simpleName, null)
+        }
+    }
+
+    private fun setMedia(uri: String, resumeMs: Long) {
+        require(uri.isNotBlank()) { "URI video kosong." }
+        if (uri == currentUri) {
+            if (resumeMs > 0L) player.seekTo(resumeMs)
+            return
+        }
+        currentUri = uri
+        rebuildMedia(resumeMs.coerceAtLeast(0L), false)
+    }
+
+    private fun setExternalSubtitle(uri: String?, mimeType: String?, language: String?, label: String?) {
+        externalSubtitle = uri?.takeIf(String::isNotBlank)?.let {
+            SubtitleSource(
+                uri = it,
+                mimeType = mimeType?.takeIf(String::isNotBlank) ?: inferSubtitleMimeType(it),
+                language = language,
+                label = label,
+            )
+        }
+        selectedTextTrack = null
+        textTracksDisabled = false
+        updateSubtitleViewVisibility()
+        rebuildMedia(player.currentPosition, player.playWhenReady)
+    }
+
+    private fun rebuildMedia(positionMs: Long, playWhenReady: Boolean) {
+        val videoUri = currentUri ?: return
+        val builder = MediaItem.Builder().setUri(Uri.parse(videoUri))
+        externalSubtitle?.let { source ->
+            val config = MediaItem.SubtitleConfiguration.Builder(Uri.parse(source.uri))
+                .setId(EXTERNAL_SUBTITLE_ID)
+                .setMimeType(source.mimeType)
+                .setLanguage(source.language)
+                .setLabel(source.label ?: "External subtitle")
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+            builder.setSubtitleConfigurations(listOf(config))
+        }
+        selectedTextTrack = null
+        textTracksDisabled = false
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
+        updateSubtitleViewVisibility()
+        player.setMediaItem(builder.build(), positionMs.coerceAtLeast(0L))
+        player.prepare()
+        player.playWhenReady = playWhenReady
+    }
+
+    private fun selectTextTrack(groupIndex: Int, trackIndex: Int): Boolean {
+        val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return false
+        if (group.type != C.TRACK_TYPE_TEXT || trackIndex !in 0 until group.length) return false
+        textTracksDisabled = false
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .addOverride(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+            .build()
+        selectedTextTrack = TrackKey(groupIndex, trackIndex)
+        updateSubtitleViewVisibility()
+        return true
+    }
+
+    private fun textTracksPayload(): List<Map<String, Any?>> = buildList {
+        player.currentTracks.groups.forEachIndexed { groupIndex, group ->
+            if (group.type != C.TRACK_TYPE_TEXT) return@forEachIndexed
+            repeat(group.length) { trackIndex ->
+                val format = group.getTrackFormat(trackIndex)
+                val isExternal = format.id == EXTERNAL_SUBTITLE_ID || externalSubtitle?.let { source ->
+                    format.label == (source.label ?: "External subtitle") &&
+                        format.sampleMimeType == source.mimeType
+                } == true
+                add(
+                    mapOf(
+                        "groupIndex" to groupIndex,
+                        "trackIndex" to trackIndex,
+                        "label" to (format.label ?: format.language ?: "Subtitle ${size + 1}"),
+                        "language" to format.language,
+                        "mimeType" to format.sampleMimeType,
+                        "selected" to group.isTrackSelected(trackIndex),
+                        "supported" to group.isTrackSupported(trackIndex),
+                        "external" to isExternal,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun findSelectedTextTrack(): TrackKey? {
+        player.currentTracks.groups.forEachIndexed { groupIndex, group ->
+            if (group.type == C.TRACK_TYPE_TEXT) {
+                repeat(group.length) { trackIndex ->
+                    if (group.isTrackSelected(trackIndex)) return TrackKey(groupIndex, trackIndex)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun updateSubtitleViewVisibility(enabled: Boolean = true) {
+        val selected = selectedTextTrack
+        val selectedIsExternal = selected?.let { key ->
+            val group = player.currentTracks.groups.getOrNull(key.groupIndex)
+            if (group == null || key.trackIndex !in 0 until group.length) {
+                false
+            } else {
+                val format = group.getTrackFormat(key.trackIndex)
+                format.id == EXTERNAL_SUBTITLE_ID || externalSubtitle?.let { source ->
+                    format.label == (source.label ?: "External subtitle") &&
+                        format.sampleMimeType == source.mimeType
+                } == true
+            }
+        } ?: false
+        playerView.subtitleView?.visibility = if (enabled && selected != null && !selectedIsExternal) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+    }
+
+    private fun applySubtitleStyle() {
+        playerView.subtitleView?.apply {
+            setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, 20f * subtitleScale)
+            setBottomPaddingFraction(subtitleBottomPadding)
+            setStyle(
+                CaptionStyleCompat(
+                    Color.WHITE,
+                    Color.TRANSPARENT,
+                    Color.TRANSPARENT,
+                    CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                    Color.BLACK,
+                    Typeface.DEFAULT_BOLD,
+                ),
+            )
+        }
+    }
+
+    private fun statePayload(): Map<String, Any?> = mapOf(
+        "positionMs" to player.currentPosition.coerceAtLeast(0L),
+        "durationMs" to if (player.duration == C.TIME_UNSET) 0L else player.duration.coerceAtLeast(0L),
+        "isPlaying" to player.isPlaying,
+        "playbackState" to player.playbackState,
+        "speed" to player.playbackParameters.speed,
+        "volume" to player.volume,
+        "resizeMode" to resizeModeName(),
+        "subtitleMode" to subtitleModeName(),
+        "textTracks" to textTracksPayload(),
+    )
+
+
+    private fun subtitleModeName(): String {
+        if (textTracksDisabled) return "OFF"
+        val selected = selectedTextTrack ?: return "NONE"
+        val group = player.currentTracks.groups.getOrNull(selected.groupIndex) ?: return "NONE"
+        if (selected.trackIndex !in 0 until group.length) return "NONE"
+        val format = group.getTrackFormat(selected.trackIndex)
+        val isExternal = format.id == EXTERNAL_SUBTITLE_ID || externalSubtitle?.let { source ->
+            format.label == (source.label ?: "External subtitle") &&
+                format.sampleMimeType == source.mimeType
+        } == true
+        return if (isExternal) "EXTERNAL" else "INTERNAL"
+    }
+
+    private fun safeDuration(): Long = if (player.duration == C.TIME_UNSET || player.duration < 0) {
+        Long.MAX_VALUE
+    } else {
+        player.duration
+    }
+
+    private fun resizeModeName(): String = when (resizeMode) {
+        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "ZOOM"
+        AspectRatioFrameLayout.RESIZE_MODE_FILL -> "FILL"
+        else -> "FIT"
+    }
+
+    override fun dispose() {
+        channel.setMethodCallHandler(null)
+        playerView.keepScreenOn = false
+        playerView.player = null
+        player.release()
+    }
+
+    private data class SubtitleSource(
+        val uri: String,
+        val mimeType: String,
+        val language: String?,
+        val label: String?,
+    )
+
+    private data class TrackKey(val groupIndex: Int, val trackIndex: Int)
+
+    private companion object {
+        const val EXTERNAL_SUBTITLE_ID = "hiyori-external-subtitle"
+        const val DEFAULT_SUBTITLE_SCALE = 1f
+        const val DEFAULT_SUBTITLE_BOTTOM_PADDING = 0.08f
+        fun inferSubtitleMimeType(uri: String): String = when (uri.substringBefore('?').substringAfterLast('.').lowercase()) {
+            "ass", "ssa" -> MimeTypes.TEXT_SSA
+            "vtt" -> MimeTypes.TEXT_VTT
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+    }
+}
