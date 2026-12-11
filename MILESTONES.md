@@ -13,7 +13,7 @@
 | :--- | :--- | :--- | :--- |
 | **M0** | Repository Audit & Architecture Mapping | `COMPLETE` | `PASS` — `assembleDebug`, 23 JVM tests, `flutter test` 7/7, lint 0 errors |
 | **M1** | Design System & Adaptive Theme (`miteiru` UI) | `COMPLETE` | `PASS` — 2026-12-11 11:07 UTC: `flutter analyze` 0 issues, `flutter test` 79/79, `build aar` OK, 6/6 light+dark renders at 390/834/1280, `assembleDebug`+23 JVM tests, lint 0 errors |
-| **M2** | Navigation & Screen Architecture | `NOT STARTED` | `PENDING` |
+| **M2** | Navigation & Screen Architecture | `COMPLETE` | `PASS` — 2026-12-11 11:28 UTC: `flutter analyze` 0 issues, `flutter test` 100/100, 18/18 light+dark renders at 390/834/1280, `assembleDebug`+34 JVM tests, lint 0 errors |
 | **M3** | Immersion Engine, Furigana, Pitch & Dictionary | `NOT STARTED` | `PENDING` |
 | **M4** | Vocabulary Mining, AnkiDroid Export & Settings | `NOT STARTED` | `PENDING` |
 | **M5** | Performance Optimization & End-to-End QA | `NOT STARTED` | `PENDING` |
@@ -36,9 +36,9 @@
 - [x] Verify light/dark rendering at 390/834/1280 px via `test/design_screens_test.dart` captures with stubbed platform channels; no overflow, clipping or duplicate layouts found.
 
 ## Milestone 2: Navigation & Screen Architecture
-- [ ] Implement thumb-friendly bottom navigation and predictable screen transitions.
-- [ ] Build Home and Immersion Library screens with search, status filtering, and media/reading item cards.
-- [ ] Configure edge-to-edge rendering and proper `WindowInsets` handling across status bar, navigation bar, and IME keyboard.
+- [x] Implement thumb-friendly bottom navigation and predictable screen transitions (`NavigationBar` with four destinations; 400 ms fade/slide `AnimatedSwitcher`, collapsed to instant under reduced motion — `test/library_test.dart` "reduced motion switches pages instantly").
+- [x] Build Home and Immersion Library screens with search, status filtering, and media/reading item cards (`LibraryPage` + `LibrarySource` filters; items come from the native `MediaSourceStore` over the `LocalStore` bridge, so the list survives restarts).
+- [x] Configure edge-to-edge rendering and proper `WindowInsets` handling across status bar, navigation bar, and IME keyboard (targetSdk 35 edge-to-edge; `SafeArea` body above the bar; `HiyoriSystemBars` sets transparent bars with theme-appropriate icon brightness; `windowSoftInputMode="adjustResize"`; keyboard-inset test in `test/library_test.dart`).
 
 ## Milestone 3: Immersion Engine & Instant Dictionary
 - [ ] Implement or refine Japanese morphological tokenization and aligned ruby/furigana rendering.
@@ -138,3 +138,16 @@ Flutter 3.50.3 / Dart 3.14.3, Android SDK 36 (platform 36, build-tools 36.0.0, p
   - `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL in 8s`, 23/23 JVM tests (0 failures, 0 errors), lint `0 errors, 22 warnings`
   - Captures inspected at all three widths in both themes: no overflow, clipping or overlapping text; pastel study light + cinema dark both render; Scaffold body sits above the `NavigationBar`, so nothing is hidden behind it (Ahem blocks in captures are the test font, not the product).
 - **Next Step:** M2 — bottom navigation polish, persisted Home/Library screens with search and filtering, edge-to-edge + WindowInsets verification.
+
+### [2026-12-11] — M2: Navigation & Screen Architecture
+- **Active Milestone:** M2 → complete
+- **Completed Tasks:** All three M2 tasks (bottom navigation + transitions, Home/Library with search and status filtering, edge-to-edge + insets).
+- **Modified Files:** new `app/src/main/java/dev/rizurinn/hiyori/data/MediaSource.kt` (JSON-backed store over `LocalStore`) and `app/src/test/java/dev/rizurinn/hiyori/data/MediaSourceTest.kt`; `HiyoriNativeBridge.kt` and `LocalStore.kt` (library methods); new `flutter_module/lib/library/library_source.dart`; `flutter_module/[hidden: stored credential]` (library state/page, `Lanjutkan` resume row, `HiyoriSystemBars` overlay style, transition motion); `flutter_module/lib/theme/hiyori_theme.dart` (`HiyoriSystemBars`); new `flutter_module/test/library_test.dart`; `test/design_screens_test.dart` (library capture), `test/theme_test.dart` (system-bar test).
+- **Fixed during verification:** the render test tapped a nav destination and captured after a single 500 ms `pump`, which left the outgoing page fully opaque and the incoming page transparent — captures looked identical for Home, Library and Settings. Replaced with `pumpAndSettle()` plus `LibraryPage` / `HomePage` / `SettingsPage` assertions so the wrong page can no longer be captured silently. Also removed an unused `width` parameter in `library_test.dart`.
+- **Verification (final code, 2026-12-11 11:28 UTC):**
+  - `flutter analyze --no-pub` → `No issues found!`
+  - `flutter test` → `All tests passed!` 100/100
+  - `HIYORI_SHOTS=1 flutter test test/design_screens_test.dart` → 6/6 cases, 18 PNGs (home, library, settings × light/dark × 390/834/1280) in `/tmp/hiyori-shots`; all inspected: no overflow, clipping or overlap.
+  - `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL in 19s`, 34/34 JVM tests (11 new in `MediaSourceTest`), lint `0 errors, 25 warnings` (all `UseKtx` / dependency-version advisories, none blocking).
+  - Not verified: no emulator/device run, so system-bar icon contrast and IME resize were checked by widget tests and code, not on hardware.
+- **Next Step:** M3 — tokenizer, furigana, pitch accent and the instant dictionary sheet.

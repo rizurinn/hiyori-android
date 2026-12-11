@@ -9,6 +9,7 @@ import dev.rizurinn.hiyori.data.DemoLibrary
 import dev.rizurinn.hiyori.data.DictionaryEntry
 import dev.rizurinn.hiyori.data.FallbackLanguageEngine
 import dev.rizurinn.hiyori.data.LocalStore
+import dev.rizurinn.hiyori.data.MediaSource
 import dev.rizurinn.hiyori.data.MiningCard
 import dev.rizurinn.hiyori.data.StudyLanguage
 import dev.rizurinn.hiyori.data.SubtitleCue
@@ -30,6 +31,7 @@ class HiyoriNativeBridge(
     private var pendingAction: PendingAction? = null
     private var externalVideoUri: Uri? = initialVideoUri
     private var pendingSubtitleLanguage: StudyLanguage = store.loadLanguage()
+    private var pendingSubtitleVideoUri: String? = null
 
     init {
         channel.setMethodCallHandler(this)
@@ -42,6 +44,7 @@ class HiyoriNativeBridge(
                 "pickVideo" -> launchOpenDocument(PendingAction.VIDEO, arrayOf("video/*"), result)
                 "pickSubtitle" -> {
                     pendingSubtitleLanguage = call.language()
+                    pendingSubtitleVideoUri = call.argument<String>("videoUri")
                     launchOpenDocument(
                         PendingAction.SUBTITLE,
                         arrayOf(
@@ -124,9 +127,27 @@ class HiyoriNativeBridge(
                 }
                 "savePlaybackPosition" -> {
                     val uri = Uri.parse(call.string("uri"))
-                    store.savePlaybackPosition(uri, call.long("positionMs"))
+                    val position = call.long("positionMs")
+                    store.savePlaybackPosition(uri, position)
+                    store.recordSourceProgress(
+                        uri,
+                        position,
+                        call.argument<Number>("durationMs")?.toLong() ?: 0L,
+                    )
                     result.success(null)
                 }
+                "openSource" -> {
+                    val uri = Uri.parse(call.string("uri"))
+                    store.recordSource(uri, store.loadSource(uri.toString())?.title.orEmpty())
+                    result.success(videoPayload(uri))
+                }
+                "removeSource" -> {
+                    store.removeSource(call.string("uri"))
+                    result.success(mapOf("sources" to store.loadSources().map(MediaSource::toPayload)))
+                }
+                "refreshSources" -> result.success(
+                    mapOf("sources" to store.loadSources().map(MediaSource::toPayload)),
+                )
                 "shareCard" -> {
                     shareCard(call.toMiningCard())
                     result.success(null)
@@ -151,6 +172,7 @@ class HiyoriNativeBridge(
             "playerVolume" to store.loadPlayerVolume(),
             "seekIntervalMs" to store.loadSeekIntervalMs(),
             "cards" to store.loadCards().map(MiningCard::toPayload),
+            "sources" to store.loadSources().map(MediaSource::toPayload),
             "sampleCues" to sampleCues.map(SubtitleCue::toPayload),
             "externalVideo" to externalVideoUri?.let(::videoPayload),
         )
@@ -209,11 +231,17 @@ class HiyoriNativeBridge(
             when (action) {
                 PendingAction.VIDEO -> {
                     persistPermission(uri, data.flags, write = false)
-                    videoPayload(uri)
+                    val payload = videoPayload(uri)
+                    store.recordSource(uri, payload["title"] as? String ?: "")
+                    payload
                 }
                 PendingAction.SUBTITLE -> {
                     persistPermission(uri, data.flags, write = false)
-                    subtitlePayload(uri, pendingSubtitleLanguage)
+                    val payload = subtitlePayload(uri, pendingSubtitleLanguage)
+                    pendingSubtitleVideoUri?.let { videoUri ->
+                        store.recordSourceSubtitle(Uri.parse(videoUri), payload["name"] as? String)
+                    }
+                    payload
                 }
                 PendingAction.IMPORT_CARDS -> importCards(uri)
                 PendingAction.EXPORT_JSON -> exportCards(uri, CardFormat.JSON)
@@ -227,7 +255,9 @@ class HiyoriNativeBridge(
 
     fun receiveExternalVideo(uri: Uri) {
         externalVideoUri = uri
-        channel.invokeMethod("externalVideo", videoPayload(uri))
+        val payload = videoPayload(uri)
+        store.recordSource(uri, payload["title"] as? String ?: "")
+        channel.invokeMethod("externalVideo", payload)
     }
 
     private fun videoPayload(uri: Uri): Map<String, Any?> = mapOf(

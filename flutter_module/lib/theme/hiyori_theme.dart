@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import 'hiyori_tokens.dart';
 
@@ -345,10 +346,29 @@ abstract final class HiyoriTheme {
   }
 }
 
+/// System bar appearance for the shell.
+///
+/// The app draws edge to edge (targetSdk 35), so both bars are transparent and
+/// only their icon brightness follows the theme: dark icons on the pale study
+/// palette, light icons on the cinema palette.
+abstract final class HiyoriSystemBars {
+  static SystemUiOverlayStyle of(Brightness brightness) {
+    final bool dark = brightness == Brightness.dark;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarIconBrightness:
+          dark ? Brightness.light : Brightness.dark,
+      systemNavigationBarDividerColor: Colors.transparent,
+    );
+  }
+}
+
 /// The user-facing theme preference. `system` follows the Android setting;
 /// the explicit choices override it for the current session.
-enum HiyoriThemeMode {
-  system('Ikuti sistem', ThemeMode.system),
+enum HiyoriThemeMode {  system('Ikuti sistem', ThemeMode.system),
   light('Terang', ThemeMode.light),
   dark('Gelap', ThemeMode.dark);
 

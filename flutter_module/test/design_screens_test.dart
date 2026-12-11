@@ -40,6 +40,34 @@ void main() {
             return <Object?, Object?>{
               'cards': const <Object?>[],
               'sampleCues': const <Object?>[],
+              'sources': const <Object?>[
+                <Object?, Object?>{
+                  'uri': 'content://media/episode-01.mp4',
+                  'title': 'Episode 01',
+                  'subtitleName': 'episode-01.ass',
+                  'positionMs': 250000,
+                  'durationMs': 1000000,
+                  'progress': 0.25,
+                  'updatedAt': 1733800000000,
+                },
+                <Object?, Object?>{
+                  'uri': 'content://media/episode-02.mp4',
+                  'title': 'Episode 02',
+                  'subtitleName': 'episode-02.ass',
+                  'positionMs': 1000000,
+                  'durationMs': 1000000,
+                  'progress': 1.0,
+                  'updatedAt': 1733700000000,
+                },
+                <Object?, Object?>{
+                  'uri': 'content://media/podcast.mp4',
+                  'title': 'Podcast harian',
+                  'positionMs': 0,
+                  'durationMs': 0,
+                  'progress': 0.0,
+                  'updatedAt': 0,
+                },
+              ],
             };
           }
           return null;
@@ -101,10 +129,19 @@ void main() {
 
         await capture(tester, 'home-$mode-${size.key}');
 
+        // Library is the second destination and carries the densest card list.
+        await tester.tap(find.byType(NavigationDestination).at(1));
+        await tester.pumpAndSettle();
+        expect(find.byType(LibraryPage), findsOneWidget);
+        expect(find.byType(HomePage), findsNothing);
+        expect(find.text('Media tersimpan'), findsOneWidget);
+        await capture(tester, 'library-$mode-${size.key}');
+
         // Settings holds the theme control and the densest card stack. The
         // shell rebuilds via its own setState on nav taps, so tap the bar.
         await tester.tap(find.byType(NavigationDestination).at(3));
-        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+        expect(find.byType(SettingsPage), findsOneWidget);
         await capture(tester, 'settings-$mode-${size.key}');
       });
     }

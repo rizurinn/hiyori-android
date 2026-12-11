@@ -103,6 +103,59 @@ class LocalStore(context: Context) {
         preferences.edit().putLong(positionKey(uri), positionMs.coerceAtLeast(0L)).apply()
     }
 
+    fun loadSources(): List<MediaSource> = MediaSourceStore.decode(preferences.getString(KEY_SOURCES, null))
+
+    fun loadSource(uri: String): MediaSource? = loadSources().firstOrNull { it.uri == uri }
+
+    fun recordSource(uri: Uri, title: String, subtitleName: String? = null) {
+        val sources = loadSources()
+        val existing = sources.firstOrNull { it.uri == uri.toString() }
+        saveSources(
+            MediaSourceStore.upsert(
+                sources,
+                MediaSource(
+                    uri = uri.toString(),
+                    title = title.ifBlank { existing?.title ?: uri.lastPathSegment.orEmpty() },
+                    subtitleName = subtitleName ?: existing?.subtitleName,
+                    positionMs = loadPlaybackPosition(uri),
+                    durationMs = existing?.durationMs ?: 0L,
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            ),
+        )
+    }
+
+    fun recordSourceProgress(uri: Uri, positionMs: Long, durationMs: Long = 0L) {
+        saveSources(
+            MediaSourceStore.touch(
+                loadSources(),
+                uri.toString(),
+                positionMs,
+                durationMs,
+                System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    fun recordSourceSubtitle(uri: Uri, subtitleName: String?) {
+        saveSources(
+            MediaSourceStore.attachSubtitle(
+                loadSources(),
+                uri.toString(),
+                subtitleName,
+                System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    fun removeSource(uri: String) {
+        saveSources(MediaSourceStore.remove(loadSources(), uri))
+    }
+
+    private fun saveSources(sources: List<MediaSource>) {
+        preferences.edit().putString(KEY_SOURCES, MediaSourceStore.encode(sources)).apply()
+    }
+
     private fun positionKey(uri: Uri): String = "position_${uri.toString().hashCode()}"
 
     private companion object {
@@ -115,5 +168,6 @@ class LocalStore(context: Context) {
         const val KEY_PLAYER_VOLUME = "player_volume"
         const val KEY_SEEK_INTERVAL = "seek_interval_ms"
         const val KEY_CARDS = "mining_cards"
+        const val KEY_SOURCES = "media_sources"
     }
 }

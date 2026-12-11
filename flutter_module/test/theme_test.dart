@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hiyori_flutter/theme/hiyori.dart';
 import 'package:material_ui/material_ui.dart';
@@ -261,6 +262,18 @@ void main() {
         HiyoriTheme.of(Brightness.light).extension<HiyoriTokens>()?.palette,
         HiyoriPalette.study,
       );
+    });
+
+    test('system bars are transparent with theme-appropriate icons', () {
+      final SystemUiOverlayStyle light = HiyoriSystemBars.of(Brightness.light);
+      expect(light.statusBarColor, Colors.transparent);
+      expect(light.statusBarIconBrightness, Brightness.dark);
+      expect(light.systemNavigationBarIconBrightness, Brightness.dark);
+
+      final SystemUiOverlayStyle dark = HiyoriSystemBars.of(Brightness.dark);
+      expect(dark.statusBarColor, Colors.transparent);
+      expect(dark.statusBarIconBrightness, Brightness.light);
+      expect(dark.systemNavigationBarIconBrightness, Brightness.light);
     });
   });
 }

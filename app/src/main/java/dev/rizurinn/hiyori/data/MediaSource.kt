@@ -1,0 +1,113 @@
+package dev.rizurinn.hiyori.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** A video the learner has opened, kept so the library can reopen it later. */
+data class MediaSource(
+    val uri: String,
+    val title: String,
+    val subtitleName: String? = null,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAt: Long = 0L,
+) {
+    val progress: Float
+        get() = if (durationMs > 0L) {
+            (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+
+    val hasSubtitle: Boolean get() = !subtitleName.isNullOrBlank()
+
+    fun toPayload(): Map<String, Any?> = mapOf(
+        "uri" to uri,
+        "title" to title,
+        "subtitleName" to subtitleName,
+        "positionMs" to positionMs,
+        "durationMs" to durationMs,
+        "progress" to progress.toDouble(),
+        "hasSubtitle" to hasSubtitle,
+        "updatedAt" to updatedAt,
+    )
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("uri", uri)
+        .put("title", title)
+        .put("subtitleName", subtitleName ?: JSONObject.NULL)
+        .put("positionMs", positionMs)
+        .put("durationMs", durationMs)
+        .put("updatedAt", updatedAt)
+}
+
+/**
+ * JSON codec and list edits for the persisted library. Deliberately free of
+ * Android APIs so the behaviour is covered by plain JVM unit tests.
+ */
+object MediaSourceStore {
+    const val MAX_SOURCES = 60
+
+    fun encode(sources: List<MediaSource>): String {
+        val array = JSONArray()
+        sources.forEach { array.put(it.toJson()) }
+        return array.toString()
+    }
+
+    fun decode(text: String?): List<MediaSource> {
+        if (text.isNullOrBlank()) return emptyList()
+        val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
+        val sources = mutableListOf<MediaSource>()
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            val uri = item.optString("uri").takeIf { it.isNotBlank() } ?: continue
+            sources += MediaSource(
+                uri = uri,
+                title = item.optString("title").takeIf { it.isNotBlank() }
+                    ?: uri.substringAfterLast('/'),
+                subtitleName = item.optString("subtitleName").takeIf { it.isNotBlank() },
+                positionMs = item.optLong("positionMs").coerceAtLeast(0L),
+                durationMs = item.optLong("durationMs").coerceAtLeast(0L),
+                updatedAt = item.optLong("updatedAt").coerceAtLeast(0L),
+            )
+        }
+        return normalize(sources)
+    }
+
+    fun upsert(sources: List<MediaSource>, source: MediaSource): List<MediaSource> =
+        normalize(listOf(source) + sources.filterNot { it.uri == source.uri })
+
+    fun touch(
+        sources: List<MediaSource>,
+        uri: String,
+        positionMs: Long,
+        durationMs: Long,
+        now: Long,
+    ): List<MediaSource> {
+        val existing = sources.firstOrNull { it.uri == uri } ?: return sources
+        val updated = existing.copy(
+            positionMs = positionMs.coerceAtLeast(0L),
+            durationMs = if (durationMs > 0L) durationMs else existing.durationMs,
+            updatedAt = now,
+        )
+        return normalize(listOf(updated) + sources.filterNot { it.uri == uri })
+    }
+
+    fun attachSubtitle(
+        sources: List<MediaSource>,
+        uri: String,
+        subtitleName: String?,
+        now: Long,
+    ): List<MediaSource> {
+        val existing = sources.firstOrNull { it.uri == uri } ?: return sources
+        if (existing.subtitleName == subtitleName) return sources
+        val updated = existing.copy(subtitleName = subtitleName, updatedAt = now)
+        return normalize(listOf(updated) + sources.filterNot { it.uri == uri })
+    }
+
+    fun remove(sources: List<MediaSource>, uri: String): List<MediaSource> =
+        sources.filterNot { it.uri == uri }
+
+    private fun normalize(sources: List<MediaSource>): List<MediaSource> =
+        sources.sortedByDescending { it.updatedAt }.take(MAX_SOURCES)
+}

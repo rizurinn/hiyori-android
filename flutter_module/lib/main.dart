@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'library/library_source.dart';
 import 'theme/hiyori.dart';
 
 void main() => runApp(const HiyoriApp());
@@ -292,9 +293,84 @@ class AppState extends ChangeNotifier {
   String? errorMessage;
   String? notice;
   HiyoriThemeMode themeMode = HiyoriThemeMode.system;
+  List<LibrarySource> sources = const <LibrarySource>[];
+  String libraryQuery = '';
+  LibraryFilter libraryFilter = LibraryFilter.all;
   bool _bootstrapped = false;
 
   bool get bootstrapped => _bootstrapped;
+
+  List<LibrarySource> get libraryItems =>
+      LibrarySource.filter(sources, query: libraryQuery, filter: libraryFilter);
+
+  /// Stored items per status bucket, shown as counts on the filter chips.
+  int libraryCount(LibraryFilter filter) =>
+      sources.where((item) => item.matchesFilter(filter)).length;
+
+  /// Most recently opened item, used by the "lanjutkan" row on Home.
+  LibrarySource? get lastOpened => sources.isEmpty ? null : sources.first;
+
+  void setLibraryQuery(String query) {
+    if (libraryQuery == query) return;
+    libraryQuery = query;
+    notifyListeners();
+  }
+
+  void setLibraryFilter(LibraryFilter filter) {
+    if (libraryFilter == filter) return;
+    libraryFilter = filter;
+    notifyListeners();
+  }
+
+  Future<void> refreshSources() async {
+    try {
+      final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+        'refreshSources',
+      );
+      if (result != null) sources = LibrarySource.listFrom(result['sources']);
+    } on PlatformException catch (error) {
+      errorMessage = error.message ?? 'Gagal memuat library.';
+    }
+    notifyListeners();
+  }
+
+  Future<void> openSource(LibrarySource source) async {
+    try {
+      final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+        'openSource',
+        <String, Object?>{'uri': source.uri},
+      );
+      if (result == null) return;
+      mediaUri = result['uri']?.toString();
+      sourceTitle = result['title']?.toString() ?? source.title;
+      final resumeMs = (result['resumeMs'] as num?)?.toInt() ?? 0;
+      pendingResumeMs = resumeMs;
+      notice = resumeMs > 0
+          ? 'Video dimuat. Resume di ${formatTime(resumeMs)}.'
+          : 'Video dimuat. Tambahkan subtitle SRT/VTT/ASS.';
+      destination = Destination.home;
+      await refreshSources();
+    } on PlatformException catch (error) {
+      errorMessage = error.message ?? 'Gagal membuka video.';
+    }
+    notifyListeners();
+  }
+
+  Future<void> removeSource(LibrarySource source) async {
+    try {
+      final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+        'removeSource',
+        <String, Object?>{'uri': source.uri},
+      );
+      sources = result == null
+          ? sources.where((item) => item.uri != source.uri).toList()
+          : LibrarySource.listFrom(result['sources']);
+      notice = '${source.title} dihapus dari library.';
+    } on PlatformException catch (error) {
+      errorMessage = error.message ?? 'Gagal menghapus item.';
+    }
+    notifyListeners();
+  }
   bool get hasMedia => mediaUri != null;
   PlayerHandoff? takePlayerHandoff() {
     final handoff = _playerHandoff;
@@ -365,6 +441,7 @@ class AppState extends ChangeNotifier {
       cards = _mapList(map['cards'])
           .map(MiningCard.fromMap)
           .toList(growable: false);
+      sources = LibrarySource.listFrom(map['sources']);
       final nativeCues = _mapList(map['sampleCues'])
           .map(SubtitleCue.fromMap)
           .where((cue) => cue.text.isNotEmpty)
@@ -766,6 +843,10 @@ class _HiyoriAppState extends State<HiyoriApp> {
         theme: HiyoriTheme.light(),
         darkTheme: HiyoriTheme.dark(),
         themeMode: state.themeMode.mode,
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: HiyoriSystemBars.of(Theme.of(context).brightness),
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: HiyoriShell(state: state),
       ),
     );
@@ -835,10 +916,37 @@ class _HiyoriShellState extends State<HiyoriShell> {
       );
     }
 
+    final bool reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
     return Scaffold(
-      body: SafeArea(child: body),
+      body: SafeArea(
+        bottom: false,
+        child: AnimatedSwitcher(
+          duration: reduceMotion ? Duration.zero : HiyoriMotion.screen,
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (Widget child, Animation<double> animation) {
+            if (reduceMotion) return child;
+            return FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.015),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+            );
+          },
+          child: KeyedSubtree(
+            key: ValueKey<Destination>(widget.state.destination),
+            child: body,
+          ),
+        ),
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: widget.state.destination.index,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         onDestinationSelected: (index) => setState(
           () => widget.state.destination = Destination.values[index],
         ),
@@ -882,6 +990,32 @@ class HomePage extends StatelessWidget {
         const PageHeader(eyebrow: '日和 · IMMERSION', title: 'Hiyori'),
         const SizedBox(height: 18),
         HeroPanel(state: state),
+        if (state.lastOpened case final LibrarySource last) ...[
+          const SizedBox(height: HiyoriSpace.md),
+          SectionCard(
+            title: 'Lanjutkan',
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.play_circle_outline_rounded, size: 28),
+              title: Text(
+                last.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                last.durationMs > 0
+                    ? '${formatTime(last.positionMs)} / ${formatTime(last.durationMs)} · ${last.subtitleLabel}'
+                    : last.subtitleLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: FilledButton.tonal(
+                onPressed: () => state.openSource(last),
+                child: const Text('Lanjut'),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 18),
         LanguageSelector(state: state),
         const SizedBox(height: 18),
@@ -2192,31 +2326,150 @@ class _CueToolsState extends State<CueTools> {
   }
 }
 
-class LibraryPage extends StatelessWidget {
+class LibraryPage extends StatefulWidget {
   const LibraryPage({super.key, required this.state});
 
   final AppState state;
 
   @override
+  State<LibraryPage> createState() => _LibraryPageState();
+}
+
+class _LibraryPageState extends State<LibraryPage> {
+  late final TextEditingController _search = TextEditingController(
+    text: widget.state.libraryQuery,
+  );
+
+  AppState get state => widget.state;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _clearQuery() {
+    _search.clear();
+    state.setLibraryQuery('');
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final HiyoriPalette palette = HiyoriTokens.of(context).palette;
+    final List<LibrarySource> items = state.libraryItems;
+    final DateTime now = DateTime.now();
+
     return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        const PageHeader(eyebrow: 'Library', title: 'Local media'),
-        const SizedBox(height: 18),
+      padding: const EdgeInsets.all(HiyoriSpace.lg),
+      children: <Widget>[
+        const PageHeader(eyebrow: 'Library', title: 'Media tersimpan'),
+        const SizedBox(height: HiyoriSpace.md),
+        TextField(
+          controller: _search,
+          onChanged: state.setLibraryQuery,
+          textInputAction: TextInputAction.search,
+          onSubmitted: state.setLibraryQuery,
+          decoration: InputDecoration(
+            hintText: 'Cari judul, subtitle, atau berkas',
+            prefixIcon: const Icon(Icons.search_rounded, size: 20),
+            isDense: true,
+            filled: true,
+            fillColor: palette.surface,
+            suffixIcon: state.libraryQuery.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Bersihkan pencarian',
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    onPressed: _clearQuery,
+                  ),
+            border: OutlineInputBorder(
+              borderRadius: HiyoriRadius.pillAll,
+              borderSide: BorderSide(color: palette.border),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: HiyoriRadius.pillAll,
+              borderSide: BorderSide(color: palette.border),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: HiyoriRadius.pillAll,
+              borderSide: BorderSide(color: palette.accent, width: 1.6),
+            ),
+          ),
+        ),
+        const SizedBox(height: HiyoriSpace.sm),
+        Wrap(
+          spacing: HiyoriSpace.xs,
+          runSpacing: HiyoriSpace.xs,
+          children: <Widget>[
+            for (final LibraryFilter filter in LibraryFilter.values)
+              _LibraryFilterChip(
+                label: filter.label,
+                count: state.libraryCount(filter),
+                selected: state.libraryFilter == filter,
+                onSelected: () => state.setLibraryFilter(filter),
+              ),
+          ],
+        ),
+        const SizedBox(height: HiyoriSpace.md),
+        if (!state.bootstrapped)
+          const HiyoriSkeletonList(rows: 3)
+        else if (state.sources.isEmpty && state.errorMessage != null)
+          HiyoriErrorState(
+            title: 'Library tidak bisa dimuat',
+            message: state.errorMessage!,
+            onRetry: state.refreshSources,
+          )
+        else if (state.sources.isEmpty)
+          HiyoriEmptyState(
+            title: 'Belum ada media',
+            message:
+                'Video yang kamu buka lewat Hiyori akan muncul di sini bersama posisi terakhir dan subtitle-nya.',
+            icon: Icons.video_library_outlined,
+            action: FilledButton.tonal(
+              onPressed: state.openVideo,
+              child: const Text('Buka video'),
+            ),
+          )
+        else if (items.isEmpty)
+          HiyoriEmptyState(
+            title: 'Tidak ada hasil',
+            message: state.libraryQuery.isEmpty
+                ? 'Tidak ada media dengan status ${state.libraryFilter.label.toLowerCase()}.'
+                : 'Tidak ada media yang cocok dengan "${state.libraryQuery}".',
+            icon: Icons.search_off_rounded,
+            action: OutlinedButton(
+              onPressed: () {
+                _clearQuery();
+                state.setLibraryFilter(LibraryFilter.all);
+              },
+              child: const Text('Reset filter'),
+            ),
+          )
+        else
+          for (final LibrarySource source in items)
+            Padding(
+              padding: const EdgeInsets.only(bottom: HiyoriSpace.sm),
+              child: _LibraryItemCard(
+                source: source,
+                now: now,
+                onOpen: () => state.openSource(source),
+                onRemove: () => _confirmRemove(source),
+              ),
+            ),
+        const SizedBox(height: HiyoriSpace.sm),
         SectionCard(
           title: 'Cari subtitle online',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Buka katalog resmi di browser memakai judul video. Unduh sendiri lalu impor berkas ASS/SSA, SRT, atau VTT ke Hiyori.',
-                style: TextStyle(color: _muted),
+                style: TextStyle(color: palette.textMuted),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: HiyoriSpace.sm),
               Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                spacing: HiyoriSpace.xs,
+                runSpacing: HiyoriSpace.xs,
                 children: [
                   FilledButton.tonal(
                     onPressed: () => state.openSubtitleSearch('nekomoe'),
@@ -2235,21 +2488,242 @@ class LibraryPage extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: HiyoriSpace.sm),
         SectionCard(
-          title: 'Current source',
+          title: 'Sumber aktif',
           child: ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.movie, color: _plum),
+            leading: Icon(Icons.movie_rounded, color: palette.accent),
             title: Text(state.sourceTitle),
-            subtitle: Text(state.mediaUri ?? 'No local video opened yet.'),
+            subtitle: Text(state.mediaUri ?? 'Belum ada video yang dibuka.'),
             trailing: FilledButton.tonal(
               onPressed: state.openVideo,
-              child: const Text('Open'),
+              child: const Text('Buka'),
             ),
           ),
         ),
       ],
+    );
+  }
+
+  Future<void> _confirmRemove(LibrarySource source) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Hapus dari library?'),
+        content: Text(
+          '${source.title} akan dilepas dari library. Berkas video tidak dihapus.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await state.removeSource(source);
+  }
+}
+
+class _LibraryFilterChip extends StatelessWidget {
+  const _LibraryFilterChip({
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final HiyoriPalette palette = HiyoriTokens.of(context).palette;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$label, $count media',
+      child: GestureDetector(
+        onTap: onSelected,
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: HiyoriMotion.state,
+          padding: const EdgeInsets.symmetric(
+            horizontal: HiyoriSpace.sm,
+            vertical: HiyoriSpace.xs,
+          ),
+          decoration: BoxDecoration(
+            color: selected ? palette.accentSoft : palette.surface,
+            borderRadius: HiyoriRadius.pillAll,
+            border: Border.all(
+              color: selected ? palette.accent : palette.border,
+              width: selected ? 1.4 : 1,
+            ),
+          ),
+          child: Text(
+            '$label · $count',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+              color: selected ? palette.accent : palette.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LibraryItemCard extends StatelessWidget {
+  const _LibraryItemCard({
+    required this.source,
+    required this.now,
+    required this.onOpen,
+    required this.onRemove,
+  });
+
+  final LibrarySource source;
+  final DateTime now;
+  final VoidCallback onOpen;
+  final VoidCallback onRemove;
+
+  HiyoriStatus get _status {
+    if (source.isCompleted) return HiyoriStatus.ready;
+    if (source.isInProgress) return HiyoriStatus.live;
+    return HiyoriStatus.neutral;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final HiyoriPalette palette = HiyoriTokens.of(context).palette;
+    return Material(
+      color: palette.surface,
+      borderRadius: HiyoriRadius.cardAll,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onOpen,
+        onLongPress: onRemove,
+        child: Container(
+          padding: const EdgeInsets.all(HiyoriSpace.md),
+          decoration: BoxDecoration(
+            borderRadius: HiyoriRadius.cardAll,
+            border: Border.all(color: palette.border),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: palette.surfaceSunken,
+                  borderRadius: HiyoriRadius.tagAll,
+                ),
+                child: Icon(
+                  source.hasSubtitle
+                      ? Icons.subtitles_rounded
+                      : Icons.movie_outlined,
+                  size: 20,
+                  color: palette.accent,
+                ),
+              ),
+              const SizedBox(width: HiyoriSpace.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            source.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: palette.textPrimary,
+                              height: 1.35,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: HiyoriSpace.xs),
+                        HiyoriStatusBadge(
+                          label: source.statusLabel,
+                          status: _status,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: HiyoriSpace.xxs),
+                    Text(
+                      '${source.kindLabel} · ${source.subtitleLabel}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: palette.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: HiyoriSpace.xs),
+                    ClipRRect(
+                      borderRadius: HiyoriRadius.pillAll,
+                      child: LinearProgressIndicator(
+                        value: source.progress,
+                        minHeight: 5,
+                        backgroundColor: palette.surfaceSunken,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          palette.accent,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: HiyoriSpace.xxs),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            source.durationMs > 0
+                                ? '${formatTime(source.positionMs)} / ${formatTime(source.durationMs)} · ${source.progressLabel}'
+                                : 'Posisi ${formatTime(source.positionMs)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: palette.textMuted,
+                              fontFeatures: const <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                        Text(
+                          source.updatedLabel(now),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: palette.textMuted,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Hapus dari library',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.more_horiz_rounded, size: 18),
+                          onPressed: onRemove,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
