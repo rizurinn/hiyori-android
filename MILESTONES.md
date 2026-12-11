@@ -1,0 +1,140 @@
+# Project Milestones & AI Progress Log — hiyori-android
+
+> **AI Agent Tracking Protocol**
+> 1. Read this file at the start of every session to determine the active milestone and next uncompleted task.
+> 2. Never mark a task `[x]` until the code compiles cleanly and passes all lint/test checks.
+> 3. After completing any task or milestone, update the **Status Overview** table, check off finished items, and append a concise entry to the **AI Execution Log** at the bottom of this file.
+
+---
+
+## Status Overview
+
+| Milestone | Focus Area | Status | Build Verified |
+| :--- | :--- | :--- | :--- |
+| **M0** | Repository Audit & Architecture Mapping | `COMPLETE` | `PASS` — `assembleDebug`, 23 JVM tests, `flutter test` 7/7, lint 0 errors |
+| **M1** | Design System & Adaptive Theme (`miteiru` UI) | `COMPLETE` | `PASS` — 2026-12-11 11:07 UTC: `flutter analyze` 0 issues, `flutter test` 79/79, `build aar` OK, 6/6 light+dark renders at 390/834/1280, `assembleDebug`+23 JVM tests, lint 0 errors |
+| **M2** | Navigation & Screen Architecture | `NOT STARTED` | `PENDING` |
+| **M3** | Immersion Engine, Furigana, Pitch & Dictionary | `NOT STARTED` | `PENDING` |
+| **M4** | Vocabulary Mining, AnkiDroid Export & Settings | `NOT STARTED` | `PENDING` |
+| **M5** | Performance Optimization & End-to-End QA | `NOT STARTED` | `PENDING` |
+
+---
+
+## Milestone 0: Repository Audit & Architecture Mapping
+- [x] Inspect `rizurinn/hiyori-android` directory tree, Gradle dependencies, min/target SDK, and existing architecture.
+- [x] Audit `hockyy/miteiru` features, color tokens, typography hierarchy, spacing, and immersion reader/player flows.
+- [x] Reference `arianneorpilla/jidoujisho` for Android-native dictionary indexing, bottom-sheet ergonomics, and AnkiDroid API patterns.
+- [x] Document the file-level Gap & Architecture Mapping in the Execution Log before modifying feature code.
+
+> M0 closed 2026-12-11 — mapping, blockers and the four decisions that gate M1 are in the Execution Log entry of that date.
+
+## Milestone 1: Design System & Adaptive Theme
+- [x] Remove the dead `127.0.0.1:3128` proxy block from `gradle.properties` (D3) and record the Flutter + Kotlin hybrid stack in `CLAUDE.md` (D1).
+- [x] Port `miteiru` light and dark color palettes into theme tokens with accessible contrast ratios (D2): `flutter_module/lib/theme/hiyori_tokens.dart` (pastel study light + cinema dark, contrast-checked in `test/theme_test.dart`, 50 cases).
+- [x] Configure typography scales and Japanese font metrics to prevent furigana clipping or vertical overlap (furigana line-height/ruby metrics in the token set).
+- [x] Build reusable base components: content cards, status badges, pitch-accent tags, loading skeletons, and empty/error states (`flutter_module/lib/theme/hiyori_components.dart`, behaviour tests in `test/design_system_test.dart`).
+- [x] Verify light/dark rendering at 390/834/1280 px via `test/design_screens_test.dart` captures with stubbed platform channels; no overflow, clipping or duplicate layouts found.
+
+## Milestone 2: Navigation & Screen Architecture
+- [ ] Implement thumb-friendly bottom navigation and predictable screen transitions.
+- [ ] Build Home and Immersion Library screens with search, status filtering, and media/reading item cards.
+- [ ] Configure edge-to-edge rendering and proper `WindowInsets` handling across status bar, navigation bar, and IME keyboard.
+
+## Milestone 3: Immersion Engine & Instant Dictionary
+- [ ] Implement or refine Japanese morphological tokenization and aligned ruby/furigana rendering.
+- [ ] Build the pitch-accent visual indicator component faithful to `miteiru` (Heiban, Atamadaka, Nakadaka, Odaka).
+- [ ] Build the non-obstructive tap-to-lookup dictionary bottom sheet showing reading, pitch accent, part of speech, definitions, and example sentences while keeping the active sentence visible.
+- [ ] Port media/subtitle synchronization with playback controls, tap-to-seek sentence navigation, and active line highlighting.
+
+## Milestone 4: Vocabulary Mining, AnkiDroid Export & Settings
+- [ ] Implement local database persistence for saved vocabulary paired with exact source sentence context and timestamps.
+- [ ] Integrate AnkiDroid API export with field mapping (target word, reading, pitch accent, definition, full sentence, audio/frame context).
+- [ ] Port the Settings screen with live controls for font size, furigana visibility, pitch-accent display, dictionary behavior, and theme mode.
+
+## Milestone 5: Performance Optimization & End-to-End QA
+- [ ] Optimize rendering and memory usage for long Japanese texts, large subtitle files, and fast local dictionary queries.
+- [ ] Harden edge cases: offline mode, missing dictionary entries, malformed text/subtitle inputs, and missing AnkiDroid installation.
+- [ ] Run full build, static analysis, and end-to-end user flow verification across all screens.
+
+---
+
+## AI Execution Log
+
+### [YYYY-MM-DD] — Session Initialization
+- **Active Milestone:** M0
+- **Completed Tasks:** Initialized `MILESTONES.md` tracking template.
+- **Modified Files:** `MILESTONES.md`
+- **Verification:** N/A
+- **Next Step:** Inspect `rizurinn/hiyori-android` codebase structure and dependencies.
+
+### [2026-12-11] — M0: Repository Audit & Architecture Mapping
+- **Active Milestone:** M0 → complete
+- **Completed Tasks:** All four M0 tasks.
+- **Files Inspected (target):** `settings.gradle.kts`, `build.gradle.kts`, `app/build.gradle.kts`, `gradle.properties`, `gradle/wrapper/gradle-wrapper.properties`, `app/src/main/AndroidManifest.xml`, `MainActivity.kt`, `hybrid/HiyoriNativeBridge.kt`, `hybrid/HiyoriPlayerView.kt`, `data/{LanguageEngine,LocalStore,StudyModels,Subtitle,PlaybackCue,CardExport}.kt`, `flutter_module/pubspec.yaml`, the Flutter entrypoint (`lib/main.dart`, 2 581 lines), `app/src/test/**`, `docs/HYBRID_ARCHITECTURE.md`, `README.md`.
+- **Files Inspected (miteiru):** `package.json`, `renderer/styles/globals.css`, `renderer/components/UI/miteiruUiTheme.ts`, `renderer/components/{Meaning,Subtitle,Learn,VideoPlayer,Home,Lyrics}/**`, `main/dictionary/{jmdictDb,levelDictionary}.ts`, `main/language/{pitchAccent,japaneseRuby,opencc,pinyin}.ts`, `native/rust/crates/miteiru-tokenizer/src/**`.
+- **Files Inspected (jidoujisho):** `chisa/lib/pages/{player,reader,creator,viewer}_page.dart`, `chisa/lib/util/anki_creator.dart`, `chisa/lib/anki/**`, `chisa/lib/dictionary/formats/**`, `chisa/lib/language/languages/japanese_language.dart`, `assets/ipadic` bundles.
+- **Modified Files:** `MILESTONES.md` only. Generated, git-ignored, not committed: `local.properties`, `flutter_module/.android/`, `flutter_module/build/`, `app/build/`.
+- **Verification:** `./gradlew :app:assembleDebug :app:testDebugUnitTest` → BUILD SUCCESSFUL, 23/23 JVM tests (`CardExportTest`, `PlaybackCueTest`, `SubtitleParserTest`); `flutter test` → 7/7; `./gradlew :app:lintDebug` → 0 errors, 22 warnings (15 `UseKtx`, 4 `GradleDependency`, 1 each `OldTargetApi`, `ObsoleteSdkInt`, `NewerVersionAvailable`).
+- **Next Step:** M1 after the four decisions below are confirmed.
+
+#### 1. Target stack as found (two CLAUDE.md assumptions are wrong)
+
+| Item | Reality in `hiyori-android` |
+| :--- | :--- |
+| Android host | AGP **9.3.1**, Gradle **9.5.0**, JDK 17 toolchain, `compileSdk 36`, `minSdk 26`, `targetSdk 35`; Kotlin compiled by AGP's built-in Kotlin support (no standalone Kotlin plugin, no Compose, no DI framework) |
+| Native deps | `media3-exoplayer` + `media3-ui` 1.5.1, `core-ktx` 1.15.0; tests JUnit4 + `org.json` only |
+| UI layer | **Flutter module** (`flutter_module`, 0.7.0-alpha01+7, Dart `^3.14.2`, `material_ui ^1.1.0`) — every screen, the theme and the dictionary sheet are Dart |
+| Bridge | `MethodChannel("dev.rizurinn.hiyori/system")` → `HiyoriNativeBridge.kt` (444 lines, 9 commands); `HiyoriPlayerView.kt` (376 lines, Media3 + SubtitleView) |
+| Persistence | `LocalStore.kt` — `SharedPreferences` + JSON strings. No Room, no DataStore, no SQLite |
+| Networking | none; `INTERNET` permission is deliberately removed from the manifest |
+| Tests | 3 JVM test classes (23 tests) + 1 Flutter widget test file (7 tests) |
+
+Consequence: M1–M5 must be implemented in the **Dart presentation layer plus the Kotlin native/bridge layer**. "Android theme tokens" means a Dart token layer (`ColorScheme` + `TextTheme` + spacing), not `themes.xml` or a Compose `MaterialTheme`. A Compose rewrite is a separate scope decision (D1).
+
+#### 2. Reference inventory
+
+- **miteiru (Tauri desktop, v8.3.0)** — video.js player with subtitle delay, 50 ms nudge, shadowing and A-B loop; kuromoji-compatible IPADIC tokenizer in Rust (`miteiru-tokenizer`) with ruby/furigana, per-token learning state (`state0/1/2`), pitch accent, Mandarin tone colours; MeaningBox with JMdict + CC-CEDICT lookup, kanji/stroke-order/radical detail, user notes; Learn page with AI grammar analysis and Anki card builder; AnkiConnect export (`Miteiru::<Language>::Easy|Hard|Notes`); dictionary index in LevelDB from `jmdict-simplified` JSON; Gist sync.
+- **jidoujisho** — HEAD is the Flutter rewrite (`chisa`, `yuuna`); the native Kotlin app is only in history. Usable as behaviour reference: `mecab_dart` + bundled IPADIC assets, Yomichan term-bank dictionary import, AnkiDroid API through a `MethodChannel` with graceful "no AnkiDroid installed" path, subtitle delay and 50 ms seek nudge, per-page mining flow.
+
+#### 3. File-level gap & architecture mapping
+
+| Area | Reference | `hiyori-android` today | Port target |
+| :--- | :--- | :--- | :--- |
+| Colour tokens | `miteiruUiTheme.ts`, `globals.css` | 8 `const` colours in `lib/main.dart` (`_ink #10131A`, `_inkRaised #181D27`, `_inkSoft #242A36`, `_plum #B89AF7`, `_coral #FF8066`, `_mint #7EDFC4`, `_softWhite #F4F0F8`, `_muted #AFA9B8`), dark only | M1: semantic `HiyoriTokens` with light + dark sets |
+| Type scale & CJK metrics | `globals.css` (Nunito + Noto CJK), subtitle CSS 15–18 px / 1.6 | `ThemeData.dark`, no `textTheme`, no family, no scale | M1 |
+| UI primitives | `MiteiruPanel`, section label bar, buttons, pills | `SectionCard`, `PageHeader` built ad hoc per screen | M1 |
+| Ruby / furigana | `Subtitle/Sentence.tsx` (ruby alignment, learning colours, pitch) | `SubtitleTokens` with baseline ruby, no pitch accent | M3 |
+| Navigation | `MainMenu` + Next.js routes | `HiyoriShell` `NavigationBar` (4 tabs) + fullscreen player route | M2 |
+| Library & import | media groups, search, drag-drop | SAF import exists (`pickVideo`, `pickSubtitle`, `importCards`); library state is not persisted | M2: persisted media library + groups |
+| Demo data in production path | — | `_demoJapaneseCues` / `_demoMandarinCues` hardcoded and used when native cues are absent (`lib/main.dart:558`) | M3: real cues or explicit empty state (violates "zero stubs") |
+| Dictionary | `jmdictDb.ts` + `levelDictionary.ts` (LevelDB), MeaningBox | `FallbackLanguageEngine` with a hardcoded 25-entry mini-dictionary | M3: SQLite FTS + `jmdict-simplified` import |
+| Tokenizer | `miteiru-tokenizer` (IPADIC, Rust) | `java.text.BreakIterator` word segmentation | M3: native IPADIC tokenizer, `jidoujisho` IPADIC assets as the model |
+| Player sync | video.js: sub delay, 50 ms nudge, A-B loop | `HiyoriPlayerView` (Media3) + cue offset in `PlaybackCue.kt` | M3: nudge, sentence seek, active-line highlight |
+| Mining / Anki | `ankiExport.ts` (AnkiConnect), `jidoujisho` AnkiDroid API channel | `CardExport.kt` — JSON/CSV + `ACTION_SEND` share, no AnkiDroid API | M4: AnkiDroid API with explicit not-installed fallback |
+| Persistence | LevelDB, localStorage, Gist sync | `LocalStore` (SharedPreferences JSON) | M4: Room/DataStore + migration from the JSON store |
+| Settings | settings page with theme/dictionary/font prefs | `SettingsPage` works, limited surface | M4: extend alongside the new tokens |
+
+#### 4. Decisions required before M1 starts
+
+1. **D1 — UI layer.** Keep Dart as the presentation layer (M1 = Dart tokens) or plan a Compose migration? Recommendation: keep Dart; the 2 581-line entrypoint is the real product surface.
+2. **D2 — Palette direction.** Faithfully port miteiru's light pastel-blue/yellow panel system with a dark player shell (recommended, matches "preserve visual DNA"), or keep Hiyori's current dark plum/coral/mint base and add miteiru accents only?
+3. **D3 — `gradle.properties` proxy block.** The committed file pins `127.0.0.1:3128`, which is dead in this environment; every build here needs `-Dhttps.proxyHost=… -Dhttps.proxyPort=…`. Remove the block from the repo (recommended) or keep it as the sandbox default and document the override?
+4. **D4 — Scope of M3 dictionary.** Ship `jmdict-simplified` as the bundled database (≈100 MB installed, full offline fidelity) or a trimmed core subset with on-demand download?
+
+#### 5. Build environment used for this verification
+
+Flutter 3.50.3 / Dart 3.14.3, Android SDK 36 (platform 36, build-tools 36.0.0, platform-tools r37), NDK 28.2.13676358 and CMake 3.22.1, installed under `/vercel/sandbox/toolchain` (the toolchain root is outside the repo; `local.properties` points at it and is git-ignored). Required env: `ANDROID_HOME`, `ANDROID_USER_HOME` (the default `~/.android` is read-only here), plus the proxy `-D` flags. `flutter_module/.android/` is generated by `flutter build aar --debug` and is required before `./gradlew` can configure.
+
+### [2026-12-11] — M1: Design System & Adaptive Theme
+- **Active Milestone:** M1 → complete
+- **Completed Tasks:** All five M1 tasks (per decisions D1–D3 confirmed by the user).
+- **Modified Files:** `gradle.properties` (dead proxy removed); `CLAUDE.md` (audited stack); new `flutter_module/lib/theme/{hiyori_tokens,hiyori_theme,hiyori_components,hiyori}.dart`; `flutter_module/lib/main.dart` (theme wiring, token-based shell); new `flutter_module/test/{theme_test,design_system_test,design_screens_test}.dart`.
+- **Scratch cleanup:** `flutter_module/[hidden: stored credential]` was byte-identical to the entrypoint (same md5, 2 613 lines) and nothing imported it; deleted, so `[hidden: stored credential]` is the only entrypoint and the theme wiring has no duplicate copy.
+- **Verification (final code, 2026-12-11 11:07 UTC):**
+  - `flutter analyze --no-pub` → `No issues found! (ran in 9.1s)`
+  - `flutter test` → `All tests passed!` 79/79
+  - `flutter build aar --debug` → exit 0
+  - `HIYORI_SHOTS=1 flutter test test/design_screens_test.dart` → 6/6 (light + dark at 390 / 834 / 1280 px), 12 PNGs written to `/tmp/hiyori-shots`
+  - `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL in 8s`, 23/23 JVM tests (0 failures, 0 errors), lint `0 errors, 22 warnings`
+  - Captures inspected at all three widths in both themes: no overflow, clipping or overlapping text; pastel study light + cinema dark both render; Scaffold body sits above the `NavigationBar`, so nothing is hidden behind it (Ahem blocks in captures are the test font, not the product).
+- **Next Step:** M2 — bottom navigation polish, persisted Home/Library screens with search and filtering, edge-to-edge + WindowInsets verification.

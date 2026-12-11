@@ -3,19 +3,17 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'theme/hiyori.dart';
+
 void main() => runApp(const HiyoriApp());
 
 @visibleForTesting
 const hiyoriChannel = MethodChannel('dev.rizurinn.hiyori/app');
 const hiyoriSystemChannel = MethodChannel('dev.rizurinn.hiyori/system');
 
-const _ink = Color(0xFF10131A);
 const _inkRaised = Color(0xFF181D27);
-const _inkSoft = Color(0xFF242A36);
 const _plum = Color(0xFFB89AF7);
-const _coral = Color(0xFFFF8066);
 const _mint = Color(0xFF7EDFC4);
-const _softWhite = Color(0xFFF4F0F8);
 const _muted = Color(0xFFAFA9B8);
 
 enum StudyLanguage {
@@ -293,6 +291,7 @@ class AppState extends ChangeNotifier {
   WordToken? selectedToken;
   String? errorMessage;
   String? notice;
+  HiyoriThemeMode themeMode = HiyoriThemeMode.system;
   bool _bootstrapped = false;
 
   bool get bootstrapped => _bootstrapped;
@@ -318,6 +317,12 @@ class AppState extends ChangeNotifier {
 
   void showNotice(String message) {
     notice = message;
+    notifyListeners();
+  }
+
+  void setThemeMode(HiyoriThemeMode mode) {
+    if (themeMode == mode) return;
+    themeMode = mode;
     notifyListeners();
   }
 
@@ -758,20 +763,9 @@ class _HiyoriAppState extends State<HiyoriApp> {
       builder: (context, _) => MaterialApp(
         title: 'Hiyori',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          colorScheme: const ColorScheme.dark(
-            primary: _plum,
-            onPrimary: _ink,
-            secondary: _coral,
-            tertiary: _mint,
-            surface: _inkRaised,
-            onSurface: _softWhite,
-            surfaceContainerHighest: _inkSoft,
-          ),
-          scaffoldBackgroundColor: _ink,
-          useMaterial3: true,
-          fontFamily: null,
-        ),
+        theme: HiyoriTheme.light(),
+        darkTheme: HiyoriTheme.dark(),
+        themeMode: state.themeMode.mode,
         home: HiyoriShell(state: state),
       ),
     );
@@ -844,7 +838,6 @@ class _HiyoriShellState extends State<HiyoriShell> {
     return Scaffold(
       body: SafeArea(child: body),
       bottomNavigationBar: NavigationBar(
-        backgroundColor: _inkRaised,
         selectedIndex: widget.state.destination.index,
         onDestinationSelected: (index) => setState(
           () => widget.state.destination = Destination.values[index],
@@ -907,12 +900,31 @@ class HeroPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(20),
+    final HiyoriTokens tokens = HiyoriTokens.of(context);
+    final HiyoriPalette palette = tokens.palette;
+    final bool isDark = palette.brightness == Brightness.dark;
+    return AnimatedContainer(
+      duration: HiyoriMotion.respect(context, HiyoriMotion.layout),
+      curve: HiyoriMotion.enter,
+      padding: const EdgeInsets.all(HiyoriSpace.lg),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
-        gradient: const LinearGradient(
-          colors: [_inkRaised, Color(0xFF221C31), Color(0xFF312037)],
+        borderRadius: HiyoriRadius.sheetTop,
+        border: Border.all(color: palette.border),
+        boxShadow: palette.shellShadow,
+        gradient: LinearGradient(
+          colors: isDark
+              ? <Color>[
+                  palette.surfaceOverlay,
+                  Color.alphaBlend(
+                    palette.accent.withValues(alpha: 0.16),
+                    palette.surfaceOverlay,
+                  ),
+                  Color.alphaBlend(
+                    palette.accentWarm.withValues(alpha: 0.12),
+                    palette.surfaceOverlay,
+                  ),
+                ]
+              : <Color>[palette.surface, palette.accentSoft],
         ),
       ),
       child: Column(
@@ -920,33 +932,38 @@ class HeroPanel extends StatelessWidget {
         children: [
           Text(
             'Android immersion player',
-            style: Theme.of(context).textTheme.labelLarge
-                ?.copyWith(color: _mint, fontWeight: FontWeight.w700),
+            style: (tokens.text.labelLarge ?? const TextStyle()).copyWith(
+              color: isDark ? palette.textOnAccent : palette.accent,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: HiyoriSpace.xs),
           Text(
             'Tonton, cari kata, lalu mining tanpa meninggalkan video.',
-            style: Theme.of(context).textTheme.headlineSmall
-                ?.copyWith(fontWeight: FontWeight.w800),
+            style: tokens.text.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
           ),
-          const SizedBox(height: 8),
-          const Text(
+          const SizedBox(height: HiyoriSpace.xs),
+          Text(
             'Buka video lokal, muat subtitle, tap kata Jepang atau Mandarin, lalu simpan kartu tanpa keluar dari player.',
-            style: TextStyle(color: _muted),
+            style: tokens.text.bodyMedium?.copyWith(
+              color: palette.textSecondary,
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: HiyoriSpace.md),
           Wrap(
-            spacing: 10,
-            runSpacing: 10,
+            spacing: HiyoriSpace.sm,
+            runSpacing: HiyoriSpace.sm,
             children: [
               FilledButton.icon(
                 onPressed: state.openVideo,
-                icon: const Icon(Icons.folder_open),
+                icon: const Icon(Icons.folder_open, size: 18),
                 label: const Text('Open video'),
               ),
               FilledButton.tonalIcon(
                 onPressed: state.openSubtitle,
-                icon: const Icon(Icons.subtitles),
+                icon: const Icon(Icons.subtitles, size: 18),
                 label: const Text('Load SRT/VTT/ASS'),
               ),
             ],
@@ -2344,6 +2361,40 @@ class SettingsPage extends StatelessWidget {
         const PageHeader(eyebrow: 'Settings', title: 'Hybrid controls'),
         const SizedBox(height: 18),
         SectionCard(
+          title: 'Tema',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SegmentedButton<HiyoriThemeMode>(
+                segments: HiyoriThemeMode.values
+                    .map(
+                      (HiyoriThemeMode mode) => ButtonSegment<HiyoriThemeMode>(
+                        value: mode,
+                        label: Text(mode.label),
+                        icon: Icon(switch (mode) {
+                          HiyoriThemeMode.system => Icons.brightness_auto,
+                          HiyoriThemeMode.light => Icons.light_mode_outlined,
+                          HiyoriThemeMode.dark => Icons.dark_mode_outlined,
+                        }, size: 18),
+                      ),
+                    )
+                    .toList(),
+                selected: <HiyoriThemeMode>{state.themeMode},
+                showSelectedIcon: false,
+                onSelectionChanged: (Set<HiyoriThemeMode> selection) =>
+                    state.setThemeMode(selection.first),
+              ),
+              const SizedBox(height: HiyoriSpace.xs),
+              Text(
+                'Pilihan tema berlaku untuk sesi ini; pengaturan tema tersimpan '
+                'ikut pindah ke store pengaturan di Milestone 4.',
+                style: HiyoriTokens.of(context).text.labelMedium,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        SectionCard(
           title: 'Playback',
           child: SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -2474,23 +2525,25 @@ class PageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final HiyoriTokens tokens = HiyoriTokens.of(context);
+    final HiyoriPalette palette = tokens.palette;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           eyebrow.toUpperCase(),
-          style: const TextStyle(
-            color: _plum,
-            fontSize: 11,
+          style: (tokens.text.labelSmall ?? const TextStyle()).copyWith(
+            color: palette.accent,
             letterSpacing: 1.4,
             fontWeight: FontWeight.w800,
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: HiyoriSpace.xxs),
         Text(
           title,
-          style: Theme.of(context).textTheme.headlineLarge
-              ?.copyWith(fontWeight: FontWeight.w900),
+          style: tokens.text.displaySmall?.copyWith(
+            fontWeight: FontWeight.w900,
+          ),
         ),
       ],
     );
@@ -2505,28 +2558,7 @@ class SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: _inkRaised,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
-        side: const BorderSide(color: Colors.white10),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 12),
-            child,
-          ],
-        ),
-      ),
-    );
+    return HiyoriSectionCard(title: title, child: child);
   }
 }
 
