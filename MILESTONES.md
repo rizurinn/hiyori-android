@@ -14,7 +14,7 @@
 | **M0** | Repository Audit & Architecture Mapping | `COMPLETE` | `PASS` — `assembleDebug`, 23 JVM tests, `flutter test` 7/7, lint 0 errors |
 | **M1** | Design System & Adaptive Theme (`miteiru` UI) | `COMPLETE` | `PASS` — 2026-12-11 11:07 UTC: `flutter analyze` 0 issues, `flutter test` 79/79, `build aar` OK, 6/6 light+dark renders at 390/834/1280, `assembleDebug`+23 JVM tests, lint 0 errors |
 | **M2** | Navigation & Screen Architecture | `COMPLETE` | `PASS` — 2026-12-11 11:28 UTC: `flutter analyze` 0 issues, `flutter test` 100/100, 18/18 light+dark renders at 390/834/1280, `assembleDebug`+34 JVM tests, lint 0 errors |
-| **M3** | Immersion Engine, Furigana, Pitch & Dictionary | `NOT STARTED` | `PENDING` |
+| **M3** | Immersion Engine, Furigana, Pitch & Dictionary | `COMPLETE` | `PASS` — 2026-12-11: `flutter analyze` 0 issues, `flutter test` 107/107, `build aar --debug` OK, `assembleDebug`+74 JVM tests, lint 0 errors |
 | **M4** | Vocabulary Mining, AnkiDroid Export & Settings | `NOT STARTED` | `PENDING` |
 | **M5** | Performance Optimization & End-to-End QA | `NOT STARTED` | `PENDING` |
 
@@ -41,10 +41,11 @@
 - [x] Configure edge-to-edge rendering and proper `WindowInsets` handling across status bar, navigation bar, and IME keyboard (targetSdk 35 edge-to-edge; `SafeArea` body above the bar; `HiyoriSystemBars` sets transparent bars with theme-appropriate icon brightness; `windowSoftInputMode="adjustResize"`; keyboard-inset test in `test/library_test.dart`).
 
 ## Milestone 3: Immersion Engine & Instant Dictionary
-- [ ] Implement or refine Japanese morphological tokenization and aligned ruby/furigana rendering.
-- [ ] Build the pitch-accent visual indicator component faithful to `miteiru` (Heiban, Atamadaka, Nakadaka, Odaka).
-- [ ] Build the non-obstructive tap-to-lookup dictionary bottom sheet showing reading, pitch accent, part of speech, definitions, and example sentences while keeping the active sentence visible.
-- [ ] Port media/subtitle synchronization with playback controls, tap-to-seek sentence navigation, and active line highlighting.
+- [x] Implement or refine Japanese morphological tokenization and aligned ruby/furigana rendering.
+- [x] Build the pitch-accent visual indicator component faithful to `miteiru` (Heiban, Atamadaka, Nakadaka, Odaka).
+- [x] Build the non-obstructive tap-to-lookup dictionary bottom sheet showing reading, pitch accent, part of speech, definitions, and example sentences while keeping the active sentence visible.
+- [x] Port media/subtitle synchronization with playback controls, tap-to-seek sentence navigation, and active line highlighting.
+- [x] Offline SQLite FTS dictionary (bundled jmdict-simplified + streaming Yomichan import), deinflection, memory-mapped lexicon; memory budgets enforced (no full-file heap reads, 500-row import batches, 4 MB SQLite cache, LRU caches 256 tokens / 128 lookups).
 
 ## Milestone 4: Vocabulary Mining, AnkiDroid Export & Settings
 - [ ] Implement local database persistence for saved vocabulary paired with exact source sentence context and timestamps.
@@ -151,3 +152,15 @@ Flutter 3.50.3 / Dart 3.14.3, Android SDK 36 (platform 36, build-tools 36.0.0, p
   - `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL in 19s`, 34/34 JVM tests (11 new in `MediaSourceTest`), lint `0 errors, 25 warnings` (all `UseKtx` / dependency-version advisories, none blocking).
   - Not verified: no emulator/device run, so system-bar icon contrast and IME resize were checked by widget tests and code, not on hardware.
 - **Next Step:** M3 — tokenizer, furigana, pitch accent and the instant dictionary sheet.
+
+
+### 2026-12-11 — Milestone 3: Immersion Engine & Instant Dictionary
+- **Active Milestone:** M3
+- **Completed Tasks:**
+  - Tokenizer: `BreakIterator` replaced by longest-dictionary-match segmentation over a memory-mapped CSR trie (`HYLX` v1, 275,635 JMdict terms) plus Yomichan deinflection (569 rules ported from `jidoujisho`); 256-sentence LRU; tokens carry surface/reading/baseForm/POS/offsets/pitch/ruby over `dev.rizurinn.hiyori/app` (`tokenize`, `lookup`).
+  - Dictionary: SQLite FTS4 in `noBackupFilesDir` (WAL, synchronous NORMAL, 4 MB page cache, `idx_terms_expr`/`idx_terms_read`), bundled `jmdict-eng` asset streamed in via 8 KB gzip copy on first launch, streaming Yomichan `term_bank`/`term_meta_bank` importer in 500-row transactions with progress events, ranking by exact match → POS → frequency → priority (128-result LRU).
+  - Reader UI: `RubyWord`/`TokenizedCueText` atomic ruby with reserved furigana slot; `PitchAccentDiagram` mora step-line + pattern tags (heiban/atamadaka/nakadaka/odaka); non-modal `DraggableScrollableSheet` via `OverlayPortal` (0.40/0.25/0.82) with sheet-extent → bottom padding; `Mine this word` action.
+  - Player: demo cue injection removed (empty-state instead), ±50 ms/±250 ms offset nudges, 100 ms position notifier with per-row `ValueListenableBuilder` highlighting, tap-to-seek rows.
+- **Modified Files:** `app/src/main/java/dev/rizurinn/hiyori/data/{DeinflectRules,Deinflector,JapaneseSegmenter,RubyAligner,MorphemeToken,LanguageEngine,StudyModels}.kt`, `data/lexicon/`, `data/dictionary/`, `hybrid/HiyoriNativeBridge.kt`, `app/src/main/assets/dictionary/` (20.5 MB sqlite.gz + 21.5 MB lexicon), `tools/build_dictionary_assets.py`, `flutter_module/lib/{reader/,dictionary/,main.dart}`, tests (`DeinflectorTest`, `SegmenterTest`, `RubyAlignerTest`, `BundledLexiconTest`, `dictionary/*Test`, `dictionary_sheet_test.dart`).
+- **Verification Result:** PASS — `flutter analyze` 0 issues; `flutter test` 107/107; `flutter build aar --debug` exit 0; `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` BUILD SUCCESSFUL, 74 JVM tests 0 failures, lint 0 errors / 26 warnings.
+- **Next Step:** Milestone 4 — vocabulary mining persistence, AnkiDroid export, settings screen.

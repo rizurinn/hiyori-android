@@ -1,0 +1,147 @@
+package dev.rizurinn.hiyori.data.dictionary
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.net.Uri
+import dev.rizurinn.hiyori.data.Deinflector
+import dev.rizurinn.hiyori.data.JapaneseSegmenter
+import dev.rizurinn.hiyori.data.MorphemeToken
+import dev.rizurinn.hiyori.data.PartOfSpeech
+import dev.rizurinn.hiyori.data.lexicon.MappedLexicon
+import java.io.File
+import java.util.zip.ZipFile
+
+/**
+ * Owns the offline dictionary: bundled asset installation, the SQLite FTS database,
+ * the memory-mapped lexicon and the segmenter built on top of it.
+ *
+ * Every method blocks; the bridge calls them on a single IO executor so the UI thread
+ * never touches a 40 MB database or a 21 MB mapped lexicon.
+ */
+class DictionaryRepository(private val context: Context) {
+
+    private var database: SQLiteDatabase? = null
+    private var dao: DictionaryDao? = null
+    private var lexicon: MappedLexicon? = null
+    private var segmenter: JapaneseSegmenter? = null
+
+    private val lookupCache = object : LinkedHashMap<String, List<DictionaryHit>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<DictionaryHit>>?) =
+            size > LOOKUP_CACHE_SIZE
+    }
+
+    fun isReady(): Boolean = segmenter != null && dao != null
+
+    /** Installs the bundled assets (first launch only) and opens both stores. */
+    @Synchronized
+    fun ensureReady(onProgress: (Float) -> Unit = {}): Boolean {
+        if (isReady()) return true
+        val assets = DictionaryInstaller.installBundled(context, onProgress)
+        val database = SQLiteDatabase.openOrCreateDatabase(assets.database, null)
+        val dao = DictionaryDao(database).also {
+            it.configurePragmas()
+            it.ensureSchema()
+        }
+        val lexicon = MappedLexicon.open(assets.lexicon)
+        this.database = database
+        this.dao = dao
+        this.lexicon = lexicon
+        this.segmenter = JapaneseSegmenter(lexicon)
+        return true
+    }
+
+    fun tokenize(text: String): List<MorphemeToken> {
+        val segmenter = segmenter ?: return emptyList()
+        return segmenter.tokenize(text)
+    }
+
+    fun lookup(surface: String, partOfSpeech: PartOfSpeech?): List<DictionaryHit> {
+        val dao = dao ?: return emptyList()
+        val key = surface + '|' + (partOfSpeech?.name ?: "")
+        synchronized(lookupCache) { lookupCache[key]?.let { return it } }
+
+        val lemmas = Deinflector.deinflect(surface).map { it.term }
+        val forms = (listOf(surface) + lemmas).distinct().take(MAX_QUERY_FORMS)
+        var hits = dao.queryByForms(forms)
+        if (hits.isEmpty() && surface.length > 1) {
+            hits = dao.queryPrefix(surface.take(MAX_PREFIX_CHARS))
+        }
+        val ranked = DictionaryRanker.rank(
+            hits,
+            DictionaryQuery(surface = surface, lemmas = lemmas, partOfSpeech = partOfSpeech),
+        )
+        synchronized(lookupCache) { lookupCache[key] = ranked }
+        return ranked
+    }
+
+    fun dictionaries(): List<DictionaryInfo> = dao?.dictionaries() ?: emptyList()
+
+    fun setDictionaryEnabled(id: Long, enabled: Boolean) {
+        dao?.setEnabled(id, enabled)
+        synchronized(lookupCache) { lookupCache.clear() }
+    }
+
+    /** Streaming import of a Yomichan `.zip`; the archive itself is never parsed into heap. */
+    fun importZip(
+        uri: Uri,
+        title: String?,
+        priority: Int = 50,
+        onProgress: (ImportProgress) -> Unit = {},
+    ): ImportSummary {
+        val dao = dao ?: throw IllegalStateException("Dictionary is not ready")
+        val temp = File(context.cacheDir, "yomichan-import.zip")
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Cannot open the selected archive")
+        input.use { DictionaryInstaller.copyRaw(it, temp) }
+
+        try {
+            ZipFile(temp).use { zip ->
+                val banks = ArrayList<BankFile>()
+                zip.entries().asSequence().forEach { entry ->
+                    val kind = BankFile.kindOf(entry.name) ?: return@forEach
+                    banks += BankFile.ofReader(entry.name, kind) { consumer ->
+                        zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { reader ->
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                consumer(line)
+                            }
+                        }
+                    }
+                }
+                val dictionaryId = dao.insertDictionary(
+                    title = title ?: "Imported dictionary",
+                    revision = null,
+                    priority = priority,
+                )
+                val summary = YomichanImporter(dao).import(banks, dictionaryId, onProgress)
+                dao.rebuildFts()
+                synchronized(lookupCache) { lookupCache.clear() }
+                return summary
+            }
+        } finally {
+            temp.delete()
+        }
+    }
+
+    fun deleteDictionary(id: Long) {
+        dao?.deleteDictionary(id)
+        synchronized(lookupCache) { lookupCache.clear() }
+    }
+
+    @Synchronized
+    fun close() {
+        lexicon?.close()
+        lexicon = null
+        segmenter = null
+        dao = null
+        database?.close()
+        database = null
+        synchronized(lookupCache) { lookupCache.clear() }
+    }
+
+    companion object {
+        const val LOOKUP_CACHE_SIZE = 128
+        private const val MAX_QUERY_FORMS = 12
+        private const val MAX_PREFIX_CHARS = 8
+    }
+}

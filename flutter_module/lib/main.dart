@@ -3,7 +3,11 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'dictionary/dictionary_models.dart';
+import 'dictionary/dictionary_panel.dart';
 import 'library/library_source.dart';
+import 'reader/dictionary_sheet_host.dart';
+import 'reader/ruby_text.dart';
 import 'theme/hiyori.dart';
 
 void main() => runApp(const HiyoriApp());
@@ -70,42 +74,49 @@ class WordToken {
   const WordToken({
     required this.surface,
     this.reading = '',
-    this.shortMeaning = '',
+    this.baseForm = '',
+    this.partOfSpeech = 'other',
+    this.startOffset = 0,
+    this.endOffset = 0,
+    this.pitchAccent = const <int>[],
+    this.ruby = const <RubyRun>[],
   });
 
   final String surface;
   final String reading;
-  final String shortMeaning;
+  final String baseForm;
+  final String partOfSpeech;
+  final int startOffset;
+  final int endOffset;
+  final List<int> pitchAccent;
+  final List<RubyRun> ruby;
 
   factory WordToken.fromMap(Map<Object?, Object?> map) => WordToken(
     surface: map['surface']?.toString() ?? '',
     reading: map['reading']?.toString() ?? '',
-    shortMeaning: map['shortMeaning']?.toString() ?? '',
+    baseForm: map['baseForm']?.toString() ?? '',
+    partOfSpeech: map['partOfSpeech']?.toString() ?? 'other',
+    startOffset: (map['startOffset'] as num?)?.toInt() ?? 0,
+    endOffset: (map['endOffset'] as num?)?.toInt() ?? 0,
+    pitchAccent: (map['pitchAccent'] as List<Object?>? ?? const <Object?>[])
+        .whereType<num>()
+        .map((value) => value.toInt())
+        .toList(growable: false),
+    ruby: (map['ruby'] as List<Object?>? ?? const <Object?>[])
+        .whereType<Map<Object?, Object?>>()
+        .map(RubyRun.fromMap)
+        .toList(growable: false),
   );
-}
 
-@immutable
-class DictionaryEntry {
-  const DictionaryEntry({
-    required this.surface,
-    this.reading = '',
-    this.meanings = const [],
-    this.tags = const [],
-    this.note = '',
-  });
-
-  final String surface;
-  final String reading;
-  final List<String> meanings;
-  final List<String> tags;
-  final String note;
-
-  factory DictionaryEntry.fromMap(Map<Object?, Object?> map) => DictionaryEntry(
-    surface: map['surface']?.toString() ?? '',
-    reading: map['reading']?.toString() ?? '',
-    meanings: _stringList(map['meanings']),
-    tags: _stringList(map['tags']),
-    note: map['note']?.toString() ?? '',
+  CueToken toCueToken() => CueToken(
+    surface: surface,
+    reading: reading,
+    baseForm: baseForm,
+    partOfSpeech: partOfSpeech,
+    startOffset: startOffset,
+    endOffset: endOffset,
+    pitchAccent: pitchAccent,
+    ruby: ruby,
   );
 }
 
@@ -267,7 +278,7 @@ class PlayerSnapshot {
 class AppState extends ChangeNotifier {
   Destination destination = Destination.home;
   StudyLanguage language = StudyLanguage.japanese;
-  List<SubtitleCue> cues = _demoJapaneseCues;
+  List<SubtitleCue> cues = const <SubtitleCue>[];
   List<MiningCard> cards = const [];
   bool pauseOnLookup = true;
   int subtitleOffsetMs = 0;
@@ -288,8 +299,11 @@ class AppState extends ChangeNotifier {
   Future<void> Function()? fullscreenExitHandler;
   PlayerHandoff? _playerHandoff;
   String sourceTitle = 'Japanese Daily Scene';
-  DictionaryEntry? selectedEntry;
+  LookupResult? selectedLookup;
+  bool lookupLoading = false;
   WordToken? selectedToken;
+  double sheetExtent = 0;
+  final ValueNotifier<int> positionNotifier = ValueNotifier<int>(0);
   String? errorMessage;
   String? notice;
   HiyoriThemeMode themeMode = HiyoriThemeMode.system;
@@ -442,11 +456,6 @@ class AppState extends ChangeNotifier {
           .map(MiningCard.fromMap)
           .toList(growable: false);
       sources = LibrarySource.listFrom(map['sources']);
-      final nativeCues = _mapList(map['sampleCues'])
-          .map(SubtitleCue.fromMap)
-          .where((cue) => cue.text.isNotEmpty)
-          .toList();
-      if (nativeCues.isNotEmpty) cues = nativeCues;
       _bootstrapped = true;
     } on PlatformException catch (error) {
       errorMessage = 'Gagal memulai Hiyori: ${error.message ?? error.code}';
@@ -519,33 +528,60 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> lookup(WordToken token) async {
+    lookupLoading = true;
+    selectedToken = token;
+    notifyListeners();
     try {
       final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
         'lookup',
-        {'surface': token.surface, 'language': language.nativeCode},
+        {'surface': token.surface, 'partOfSpeech': token.partOfSpeech},
       );
-      selectedToken = token;
-      selectedEntry = result == null
-          ? DictionaryEntry(
-              surface: token.surface,
-              reading: token.reading,
-              meanings: const ['Belum ada di kamus offline.'],
-            )
-          : DictionaryEntry.fromMap(result);
+      selectedLookup = result == null
+          ? LookupResult(surface: token.surface, reading: token.reading)
+          : LookupResult.fromMap(result);
     } on PlatformException catch (error) {
-      errorMessage = error.message ?? 'Lookup gagal.';
+      errorMessage = error.message ?? 'Kamus offline gagal dijalankan.';
+      selectedLookup = LookupResult(surface: token.surface, reading: token.reading);
     }
+    lookupLoading = false;
+    notifyListeners();
+  }
+
+  /// Warms the native dictionary (installs bundled assets on first launch).
+  Future<void> warmDictionary() async {
+    try {
+      await hiyoriChannel.invokeMethod<Object?>('warmDictionary');
+    } on PlatformException catch (error) {
+      errorMessage = error.message ?? 'Kamus offline gagal dipasang.';
+    }
+  }
+
+  /// Nudges subtitle sync by [deltaMs] (the +-50 ms controls in the player).
+  Future<void> nudgeSubtitleOffset(int deltaMs) async {
+    final next = (subtitleOffsetMs + deltaMs).clamp(-10000, 10000);
+    subtitleOffsetMs = next;
+    notifyListeners();
+    await hiyoriChannel.invokeMethod<void>('setSubtitleOffset', {'offsetMs': next});
+  }
+
+  void updateSheetExtent(double pixels) {
+    final next = pixels <= 0 ? 0.0 : pixels;
+    if ((sheetExtent - next).abs() < 1) return;
+    sheetExtent = next;
     notifyListeners();
   }
 
   Future<void> saveSelectedCard() async {
-    final entry = selectedEntry;
+    final entry = selectedLookup;
     final cue = currentCue;
     if (entry == null || cue == null) return;
     final card = MiningCard(
-      expression: entry.surface,
+      expression: entry.baseForm.isEmpty ? entry.surface : entry.baseForm,
       reading: entry.reading,
-      meaning: entry.meanings.join('; '),
+      meaning: entry.entries
+          .expand((group) => group.meanings)
+          .take(3)
+          .join('; '),
       sentence: cue.text,
       language: language,
       sourceTitle: sourceTitle,
@@ -559,7 +595,7 @@ class AppState extends ChangeNotifier {
       cards = _mapList(result?['cards'])
           .map(MiningCard.fromMap)
           .toList(growable: false);
-      selectedEntry = null;
+      selectedLookup = null;
       selectedToken = null;
       notice = 'Kartu ${card.expression} disimpan.';
     } on PlatformException catch (error) {
@@ -636,9 +672,8 @@ class AppState extends ChangeNotifier {
     language = next;
     currentCueIndex = 0;
     if (subtitleUri == null) {
-      cues = next == StudyLanguage.japanese
-          ? _demoJapaneseCues
-          : _demoMandarinCues;
+      cues = const <SubtitleCue>[];
+      currentCueIndex = 0;
       notifyListeners();
     } else {
       try {
@@ -742,7 +777,7 @@ class AppState extends ChangeNotifier {
   }
 
   void closeDictionary() {
-    selectedEntry = null;
+    selectedLookup = null;
     selectedToken = null;
     notifyListeners();
   }
@@ -813,6 +848,16 @@ class HiyoriPlayerController {
 
 class HiyoriApp extends StatefulWidget {
   const HiyoriApp({super.key});
+
+  /// Theme-only shell for widget tests and previews: no bootstrap, no native
+  /// channels, [child] rendered inside the Hiyori theme.
+  static Widget preview({required Widget child}) {
+    return MaterialApp(
+      theme: HiyoriTheme.light(),
+      darkTheme: HiyoriTheme.dark(),
+      home: Scaffold(body: child),
+    );
+  }
 
   @override
   State<HiyoriApp> createState() => _HiyoriAppState();
@@ -1151,7 +1196,9 @@ class PlayerCard extends StatefulWidget {
 
 class _PlayerCardState extends State<PlayerCard> {
   HiyoriPlayerController? controller;
+  bool furiganaVisible = true;
   Timer? poller;
+  Timer? positionPoller;
   PlayerSnapshot snapshot = const PlayerSnapshot();
   String? lastUri;
   String? lastSubtitleUri;
@@ -1175,6 +1222,7 @@ class _PlayerCardState extends State<PlayerCard> {
   @override
   void dispose() {
     poller?.cancel();
+    positionPoller?.cancel();
     if (widget.fullscreen) widget.state.fullscreenExitHandler = null;
     widget.state.seekHandler = null;
     if (snapshot.positionMs > 0) {
@@ -1193,7 +1241,9 @@ class _PlayerCardState extends State<PlayerCard> {
     await _loadSubtitleIfNeeded();
     await _restorePlayerHandoff(active);
     poller?.cancel();
+    positionPoller?.cancel();
     poller = Timer.periodic(const Duration(milliseconds: 350), (_) => _poll());
+    positionPoller = Timer.periodic(const Duration(milliseconds: 100), (_) => _pollPosition());
   }
 
   Future<void> _restorePlayerHandoff(HiyoriPlayerController active) async {
@@ -1339,11 +1389,26 @@ class _PlayerCardState extends State<PlayerCard> {
     );
   }
 
+  /// 100 ms throttled playback position stream. It only writes a [ValueNotifier]
+  /// so subtitle rows highlight without rebuilding the whole player subtree.
+  Future<void> _pollPosition() async {
+    final active = controller;
+    if (active == null || !mounted) return;
+    try {
+      final next = await active.getState();
+      if (!mounted) return;
+      widget.state.positionNotifier.value = next.positionMs;
+    } on Exception {
+      // Transient player errors surface through _poll.
+    }
+  }
+
   Future<void> _poll() async {
     final active = controller;
     if (active == null) return;
     try {
       final next = await active.getState();
+      widget.state.positionNotifier.value = next.positionMs;
       final selectedTrack = next.textTracks
           .where((track) => track.selected)
           .firstOrNull;
@@ -1782,6 +1847,10 @@ class _PlayerCardState extends State<PlayerCard> {
     );
   }
 
+  bool get sheetOpen =>
+      widget.state.selectedToken != null &&
+      (widget.state.lookupLoading || widget.state.selectedLookup != null);
+
   @override
   Widget build(BuildContext context) {
     final uri = widget.state.mediaUri;
@@ -2078,27 +2147,51 @@ class _PlayerCardState extends State<PlayerCard> {
               ),
               state: widget.state,
               cue: activeCue,
-              pausePlayer: () => controller?.pause(),
+              pausePlayer: () async => await controller?.pause(),
             ),
         ],
       ],
     );
 
     if (widget.fullscreen) {
-      return SizedBox(
-        height: MediaQuery.sizeOf(context).height,
-        child: ColoredBox(
-          color: Colors.black,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: playerAndControls,
+      return DictionarySheetHost(
+        open: sheetOpen,
+        onDismiss: () => widget.state.closeDictionary(),
+        onExtentChanged: widget.state.updateSheetExtent,
+        panel: DictionaryPanel(
+          result: widget.state.selectedLookup,
+          loading: widget.state.lookupLoading,
+          showFurigana: furiganaVisible,
+          onMine: widget.state.saveSelectedCard,
+          onClose: () => widget.state.closeDictionary(),
+        ),
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height,
+          child: ColoredBox(
+            color: Colors.black,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: playerAndControls,
+            ),
           ),
         ),
       );
     }
-    return SectionCard(
-      title: widget.state.sourceTitle,
-      child: playerAndControls,
+    return DictionarySheetHost(
+      open: sheetOpen,
+      onDismiss: () => widget.state.closeDictionary(),
+      onExtentChanged: widget.state.updateSheetExtent,
+      panel: DictionaryPanel(
+        result: widget.state.selectedLookup,
+        loading: widget.state.lookupLoading,
+        showFurigana: furiganaVisible,
+        onMine: widget.state.saveSelectedCard,
+        onClose: () => widget.state.closeDictionary(),
+      ),
+      child: SectionCard(
+        title: widget.state.sourceTitle,
+        child: playerAndControls,
+      ),
     );
   }
 }
@@ -2113,7 +2206,7 @@ class SubtitleTokens extends StatefulWidget {
 
   final AppState state;
   final SubtitleCue cue;
-  final Future<void>? Function() pausePlayer;
+  final Future<void> Function() pausePlayer;
 
   @override
   State<SubtitleTokens> createState() => _SubtitleTokensState();
@@ -2123,123 +2216,52 @@ class _SubtitleTokensState extends State<SubtitleTokens> {
   late Future<List<WordToken>> tokens = widget.state.tokenize(widget.cue.text);
 
   @override
+  void didUpdateWidget(SubtitleTokens oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cue.text != widget.cue.text ||
+        oldWidget.state.language != widget.state.language) {
+      tokens = widget.state.tokenize(widget.cue.text);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return FutureBuilder<List<WordToken>>(
       future: tokens,
       builder: (context, snapshot) {
-        final items = snapshot.data ?? const <WordToken>[];
-        if (items.isEmpty) {
+        if (snapshot.hasError) {
           return Text(
             widget.cue.text,
             style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
           );
         }
-        return Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: items
-              .map(
-                (token) => ActionChip(
-                  label: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        token.surface,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if (token.reading.isNotEmpty)
-                        Text(
-                          token.reading,
-                          style: const TextStyle(fontSize: 11, color: _muted),
-                        ),
-                    ],
-                  ),
-                  onPressed: () async {
-                    if (widget.state.pauseOnLookup) await widget.pausePlayer();
-                    await widget.state.lookup(token);
-                    if (!context.mounted) return;
-                    await showModalBottomSheet<void>(
-                      context: context,
-                      backgroundColor: _inkRaised,
-                      showDragHandle: true,
-                      builder: (_) => DictionarySheet(state: widget.state),
-                    );
-                    widget.state.closeDictionary();
-                  },
-                ),
-              )
-              .toList(),
+        final items = snapshot.data ?? const <WordToken>[];
+        if (items.isEmpty) {
+          return const SizedBox(
+            height: 44,
+            child: HiyoriSkeleton(width: 320, height: 22),
+          );
+        }
+        return TokenizedCueText(
+          tokens: items.map((token) => token.toCueToken()).toList(growable: false),
+          selectedIndex: widget.state.selectedToken?.startOffset,
+          onTap: (token) async {
+            if (widget.state.pauseOnLookup) await widget.pausePlayer();
+            await widget.state.lookup(
+              WordToken(
+                surface: token.surface,
+                reading: token.reading,
+                baseForm: token.baseForm,
+                partOfSpeech: token.partOfSpeech,
+                startOffset: token.startOffset,
+                endOffset: token.endOffset,
+                pitchAccent: token.pitchAccent,
+                ruby: token.ruby,
+              ),
+            );
+          },
         );
       },
-    );
-  }
-}
-
-class DictionarySheet extends StatelessWidget {
-  const DictionarySheet({super.key, required this.state});
-
-  final AppState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final entry = state.selectedEntry;
-    if (entry == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            entry.surface,
-            style: Theme.of(context).textTheme.headlineMedium
-                ?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          if (entry.reading.isNotEmpty)
-            Text(
-              entry.reading,
-              style: const TextStyle(color: _plum, fontSize: 18),
-            ),
-          const SizedBox(height: 10),
-          ...entry.meanings.map(
-            (meaning) =>
-                Text('• $meaning', style: const TextStyle(fontSize: 16)),
-          ),
-          if (entry.tags.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              children: entry.tags
-                  .map((tag) => Chip(label: Text(tag)))
-                  .toList(),
-            ),
-          ],
-          if (state.currentCue != null) ...[
-            const SizedBox(height: 12),
-            Text(state.currentCue!.text, style: const TextStyle(color: _muted)),
-          ],
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: state.saveSelectedCard,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Save card'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              IconButton.filledTonal(
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close),
-              ),
-            ],
-          ),
-        ],
-      ),
     );
   }
 }
@@ -2255,10 +2277,12 @@ class CueTools extends StatefulWidget {
 
 class _CueToolsState extends State<CueTools> {
   final searchController = TextEditingController();
+  final scrollController = ScrollController();
 
   @override
   void dispose() {
     searchController.dispose();
+    scrollController.dispose();
     super.dispose();
   }
 
@@ -2268,23 +2292,36 @@ class _CueToolsState extends State<CueTools> {
     final indexed = widget.state.cues.indexed.where(
       (entry) => query.isEmpty || entry.$2.text.toLowerCase().contains(query),
     );
+    final AppState state = widget.state;
     return SectionCard(
-      title: 'Transcript · ${widget.state.cues.length} cues',
+      title: 'Transcript · ${state.cues.length} cues',
       child: Column(
         children: [
           Row(
             children: [
               Text(
-                'Offset ${widget.state.subtitleOffsetMs >= 0 ? '+' : ''}${widget.state.subtitleOffsetMs}ms',
+                'Offset ${state.subtitleOffsetMs >= 0 ? '+' : ''}${state.subtitleOffsetMs}ms',
               ),
               const Spacer(),
               OutlinedButton(
-                onPressed: () => widget.state.adjustOffset(-250),
+                key: const Key('offset-minus-50'),
+                onPressed: () => state.nudgeSubtitleOffset(-50),
+                child: const Text('-50ms'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                key: const Key('offset-plus-50'),
+                onPressed: () => state.nudgeSubtitleOffset(50),
+                child: const Text('+50ms'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: () => state.adjustOffset(-250),
                 child: const Text('-250ms'),
               ),
               const SizedBox(width: 8),
               OutlinedButton(
-                onPressed: () => widget.state.adjustOffset(250),
+                onPressed: () => state.adjustOffset(250),
                 child: const Text('+250ms'),
               ),
             ],
@@ -2302,22 +2339,40 @@ class _CueToolsState extends State<CueTools> {
           const SizedBox(height: 8),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 360),
-            child: ListView.builder(
-              shrinkWrap: true,
-              itemCount: indexed.length,
-              itemBuilder: (context, visibleIndex) {
-                final entry = indexed.elementAt(visibleIndex);
-                final index = entry.$1;
-                final cue = entry.$2;
-                return ListTile(
-                  dense: true,
-                  selected: widget.state.currentCueIndex == index,
-                  leading: Text(formatTime(cue.startMs)),
-                  title: Text(cue.text),
-                  trailing: const Icon(Icons.play_arrow, size: 18),
-                  onTap: () => widget.state.seekToCue(cue),
-                );
-              },
+            child: AnimatedPadding(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOut,
+              padding: EdgeInsets.only(bottom: state.sheetExtent),
+              child: ListView.builder(
+                controller: scrollController,
+                shrinkWrap: true,
+                itemCount: indexed.length,
+                itemBuilder: (context, visibleIndex) {
+                  final entry = indexed.elementAt(visibleIndex);
+                  final index = entry.$1;
+                  final cue = entry.$2;
+                  return ValueListenableBuilder<int>(
+                    valueListenable: state.positionNotifier,
+                    builder: (context, positionMs, _) {
+                      final bool active =
+                          findActiveCueIndex(
+                            state.cues,
+                            positionMs,
+                            state.subtitleOffsetMs,
+                          ) ==
+                          index;
+                      return ListTile(
+                        dense: true,
+                        selected: active,
+                        leading: Text(formatTime(cue.startMs)),
+                        title: Text(cue.text),
+                        trailing: const Icon(Icons.play_arrow, size: 18),
+                        onTap: () => state.seekToCue(cue),
+                      );
+                    },
+                  );
+                },
+              ),
             ),
           ),
         ],
@@ -3067,21 +3122,7 @@ String formatTime(int ms) {
   return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
 }
 
-List<String> _stringList(Object? value) => value is List
-    ? value.map((item) => item.toString()).toList(growable: false)
-    : const [];
 List<Map<Object?, Object?>> _mapList(Object? value) => value is List
     ? value.whereType<Map<Object?, Object?>>().toList(growable: false)
     : const [];
 
-const _demoJapaneseCues = [
-  SubtitleCue(index: 1, startMs: 0, endMs: 2600, text: '今日の天気はいいですね。'),
-  SubtitleCue(index: 2, startMs: 2700, endMs: 5500, text: '一緒に日本語を勉強しましょう。'),
-  SubtitleCue(index: 3, startMs: 5600, endMs: 8800, text: '字幕をタップして言葉を調べます。'),
-];
-
-const _demoMandarinCues = [
-  SubtitleCue(index: 1, startMs: 0, endMs: 2400, text: '今天天气很好。'),
-  SubtitleCue(index: 2, startMs: 2500, endMs: 5300, text: '我们一起学习中文。'),
-  SubtitleCue(index: 3, startMs: 5400, endMs: 8700, text: '点击字幕里的词语查看意思。'),
-];

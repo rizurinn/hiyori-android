@@ -1,0 +1,44 @@
+[
+ {
+  "expression": "高い",
+  "reading": "たかい",
+  "pos": "i-adj",
+  "id": 1
+ },
+ {
+  "expression": "食べる",
+  "reading": "たべる",
+  "pos": "verb",
+  "id": 2
+ },
+ {
+  "expression": "勉強",
+  "reading": "べんきょう",
+  "pos": "noun",
+  "id": 3
+ },
+ {
+  "expression": "行く",
+  "reading": "いく",
+  "pos": "verb",
+  "id": 4
+ },
+ {
+  "expression": "日本",
+  "reading": "にほん",
+  "pos": "noun",
+  "id": 5
+ },
+ {
+  "expression": "ない",
+  "reading": "ない",
+  "pos": "auxiliary",
+  "id": 6
+ },
+ {
+  "expression": "ない",
+  "reading": "ない",
+  "pos": "suffix",
+  "id": 7
+ }
+]

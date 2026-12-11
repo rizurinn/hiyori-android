@@ -5,19 +5,27 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import dev.rizurinn.hiyori.data.CardExport
-import dev.rizurinn.hiyori.data.DemoLibrary
-import dev.rizurinn.hiyori.data.DictionaryEntry
-import dev.rizurinn.hiyori.data.FallbackLanguageEngine
 import dev.rizurinn.hiyori.data.LocalStore
+import dev.rizurinn.hiyori.data.LookupEntry
+import dev.rizurinn.hiyori.data.LookupResult
 import dev.rizurinn.hiyori.data.MediaSource
+import dev.rizurinn.hiyori.data.MorphemeToken
 import dev.rizurinn.hiyori.data.MiningCard
+import dev.rizurinn.hiyori.data.PartOfSpeech
+import dev.rizurinn.hiyori.data.RubyRunPayload
 import dev.rizurinn.hiyori.data.StudyLanguage
 import dev.rizurinn.hiyori.data.SubtitleCue
 import dev.rizurinn.hiyori.data.SubtitleParser
 import dev.rizurinn.hiyori.data.WordToken
+import dev.rizurinn.hiyori.data.dictionary.DictionaryHit
+import dev.rizurinn.hiyori.data.dictionary.DictionaryInfo
+import dev.rizurinn.hiyori.data.dictionary.DictionaryRepository
+import dev.rizurinn.hiyori.data.dictionary.ImportProgress
+import dev.rizurinn.hiyori.data.wireName
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 class HiyoriNativeBridge(
     private val activity: Activity,
@@ -26,7 +34,10 @@ class HiyoriNativeBridge(
 ) : MethodChannel.MethodCallHandler {
     private val channel = MethodChannel(messenger, CHANNEL)
     private val store = LocalStore(activity.applicationContext)
-    private val languageEngine = FallbackLanguageEngine()
+    private val dictionary = DictionaryRepository(activity.applicationContext)
+    private val io = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "hiyori-dictionary-io").apply { isDaemon = true }
+    }
     private var pendingResult: MethodChannel.Result? = null
     private var pendingAction: PendingAction? = null
     private var externalVideoUri: Uri? = initialVideoUri
@@ -84,17 +95,37 @@ class HiyoriNativeBridge(
                     "hiyori-cards.csv",
                     result,
                 )
-                "tokenize" -> result.success(
-                    languageEngine.tokenize(call.string("text"), call.language()).map(WordToken::toPayload),
-                )
-                "lookup" -> result.success(
-                    (languageEngine.lookup(call.string("surface"), call.language())
-                        ?: DictionaryEntry(
-                            surface = call.string("surface"),
-                            reading = "",
-                            meanings = listOf("Belum ada di kamus offline."),
-                            tags = listOf("unknown"),
-                        )).toPayload(),
+                "tokenize" -> onIo(result) {
+                    dictionary.tokenize(call.string("text")).map { token -> token.toWordToken().toPayload() }
+                }
+                "lookup" -> onIo(result) {
+                    val surface = call.string("surface")
+                    val pos = call.string("partOfSpeech").takeIf { it.isNotBlank() }
+                        ?.let(PartOfSpeech::fromWire)
+                    lookupResult(surface, pos).toPayload()
+                }
+                "warmDictionary" -> {
+                    onIo(result) {
+                        dictionary.ensureReady { fraction ->
+                            emitProgress("install", fraction)
+                        }
+                        dictionaryStatus()
+                    }
+                }
+                "dictionaryStatus" -> onIo(result) { dictionaryStatus() }
+                "dictionaries" -> onIo(result) { dictionary.dictionaries().map(DictionaryInfo::toPayload) }
+                "setDictionaryEnabled" -> onIo(result) {
+                    dictionary.setDictionaryEnabled(call.long("id"), call.bool("enabled"))
+                    dictionary.dictionaries().map(DictionaryInfo::toPayload)
+                }
+                "deleteDictionary" -> onIo(result) {
+                    dictionary.deleteDictionary(call.long("id"))
+                    dictionary.dictionaries().map(DictionaryInfo::toPayload)
+                }
+                "importDictionary" -> launchOpenDocument(
+                    PendingAction.IMPORT_DICTIONARY,
+                    arrayOf("application/zip", "application/x-zip-compressed", "*/*"),
+                    result,
                 )
                 "saveCard" -> {
                     val card = call.toMiningCard()
@@ -159,9 +190,68 @@ class HiyoriNativeBridge(
         }
     }
 
+    /** Runs [work] on the dictionary IO thread and answers on the UI thread. */
+    private fun <T> onIo(result: MethodChannel.Result, work: () -> T) {
+        io.execute {
+            val outcome = runCatching(work)
+            activity.runOnUiThread {
+                outcome
+                    .onSuccess(result::success)
+                    .onFailure { error ->
+                        result.error(
+                            "HIYORI_DICTIONARY",
+                            error.message ?: error.javaClass.simpleName,
+                            null,
+                        )
+                    }
+            }
+        }
+    }
+
+    private fun emitProgress(operation: String, fraction: Float) {
+        val payload = mapOf("operation" to operation, "fraction" to fraction.coerceIn(0f, 1f))
+        activity.runOnUiThread { runCatching { channel.invokeMethod("dictionaryProgress", payload) } }
+    }
+
+    private fun dictionaryStatus(): Map<String, Any?> = mapOf(
+        "ready" to dictionary.isReady(),
+        "dictionaries" to dictionary.dictionaries().map(DictionaryInfo::toPayload),
+    )
+
+    private fun lookupResult(surface: String, partOfSpeech: PartOfSpeech?): LookupResult {
+        val hits = dictionary.lookup(surface, partOfSpeech)
+        if (hits.isEmpty()) {
+            return LookupResult(
+                surface = surface,
+                reading = "",
+                baseForm = surface,
+                partOfSpeech = (partOfSpeech ?: PartOfSpeech.OTHER).wireName(),
+                pitchAccent = emptyList(),
+                frequencyRank = 999999,
+                entries = emptyList(),
+            )
+        }
+        val best = hits.first()
+        val grouped = hits.groupBy { it.dictionaryTitle }.map { (title, group) ->
+            LookupEntry(
+                dictionary = title,
+                tags = group.flatMap { it.tags }.distinct().take(6),
+                meanings = group.flatMap { it.meanings }.distinct().take(6),
+            )
+        }
+        return LookupResult(
+            surface = surface,
+            reading = hits.firstOrNull { it.reading.isNotEmpty() }?.reading ?: best.reading,
+            baseForm = best.expression,
+            partOfSpeech = best.partOfSpeech.wireName(),
+            pitchAccent = hits.firstOrNull { it.pitchAccent.isNotEmpty() }?.pitchAccent ?: emptyList(),
+            frequencyRank = best.frequencyRank,
+            entries = grouped,
+        )
+    }
+
     private fun bootstrapPayload(): Map<String, Any?> {
         val language = store.loadLanguage()
-        val sampleCues = if (language == StudyLanguage.JAPANESE) DemoLibrary.japaneseCues else DemoLibrary.mandarinCues
         return mapOf(
             "language" to language.name,
             "pauseOnLookup" to store.loadPauseOnLookup(),
@@ -173,7 +263,6 @@ class HiyoriNativeBridge(
             "seekIntervalMs" to store.loadSeekIntervalMs(),
             "cards" to store.loadCards().map(MiningCard::toPayload),
             "sources" to store.loadSources().map(MediaSource::toPayload),
-            "sampleCues" to sampleCues.map(SubtitleCue::toPayload),
             "externalVideo" to externalVideoUri?.let(::videoPayload),
         )
     }
@@ -227,6 +316,10 @@ class HiyoriNativeBridge(
             result.success(null)
             return true
         }
+        if (action == PendingAction.IMPORT_DICTIONARY) {
+            importDictionary(uri, result)
+            return true
+        }
         runCatching {
             when (action) {
                 PendingAction.VIDEO -> {
@@ -246,11 +339,30 @@ class HiyoriNativeBridge(
                 PendingAction.IMPORT_CARDS -> importCards(uri)
                 PendingAction.EXPORT_JSON -> exportCards(uri, CardFormat.JSON)
                 PendingAction.EXPORT_CSV -> exportCards(uri, CardFormat.CSV)
+                PendingAction.IMPORT_DICTIONARY -> error("handled before")
             }
         }.onSuccess(result::success).onFailure {
             result.error("FILE_IO", it.message ?: "File tidak dapat diproses.", null)
         }
         return true
+    }
+
+    /** Streams the picked Yomichan archive into SQLite, reporting progress to Flutter. */
+    private fun importDictionary(uri: Uri, result: MethodChannel.Result) {
+        persistPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION, write = false)
+        onIo(result) {
+            if (!dictionary.isReady()) dictionary.ensureReady { emitProgress("install", it) }
+            val title = queryDisplayName(uri)?.substringBeforeLast('.')
+            val summary = dictionary.importZip(uri, title) { progress: ImportProgress ->
+                emitProgress("import", progress.fraction)
+            }
+            mapOf(
+                "terms" to summary.termsImported,
+                "meta" to summary.metaApplied,
+                "skipped" to summary.skippedLines,
+                "dictionaries" to dictionary.dictionaries().map(DictionaryInfo::toPayload),
+            )
+        }
     }
 
     fun receiveExternalVideo(uri: Uri) {
@@ -382,6 +494,18 @@ class HiyoriNativeBridge(
         }
     }
 
+    private fun formatShortTime(timestampMs: Long): String {
+        val totalSeconds = (timestampMs / 1000).coerceAtLeast(0)
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        val seconds = totalSeconds % 60
+        return if (hours > 0) {
+            "%d:%02d:%02d".format(hours, minutes, seconds)
+        } else {
+            "%d:%02d".format(minutes, seconds)
+        }
+    }
+
     private fun shareCard(card: MiningCard) {
         val body = buildString {
             appendLine(card.expression)
@@ -404,9 +528,19 @@ class HiyoriNativeBridge(
         pendingResult = null
         pendingAction = null
         channel.setMethodCallHandler(null)
+        io.execute { dictionary.close() }
+        io.shutdown()
     }
 
-    private enum class PendingAction { VIDEO, SUBTITLE, IMPORT_CARDS, EXPORT_JSON, EXPORT_CSV }
+    private enum class PendingAction {
+        VIDEO,
+        SUBTITLE,
+        IMPORT_CARDS,
+        EXPORT_JSON,
+        EXPORT_CSV,
+        IMPORT_DICTIONARY,
+    }
+
     private enum class CardFormat { JSON, CSV }
 
     private companion object {
@@ -421,7 +555,8 @@ private fun MethodCall.argumentsMap(): Map<*, *> = arguments as? Map<*, *> ?: em
 private fun MethodCall.string(key: String): String = argumentsMap()[key]?.toString().orEmpty()
 private fun MethodCall.long(key: String): Long = (argumentsMap()[key] as? Number)?.toLong() ?: 0L
 private fun MethodCall.bool(key: String): Boolean = argumentsMap()[key] as? Boolean ?: false
-private fun MethodCall.language(): StudyLanguage = runCatching { StudyLanguage.valueOf(string("language")) }.getOrDefault(StudyLanguage.JAPANESE)
+private fun MethodCall.language(): StudyLanguage =
+    runCatching { StudyLanguage.valueOf(string("language")) }.getOrDefault(StudyLanguage.JAPANESE)
 private val StudyLanguage.displayName: String
     get() = if (this == StudyLanguage.JAPANESE) "Jepang" else "Mandarin"
 private val StudyLanguage.bcp47: String
@@ -444,18 +579,67 @@ private fun SubtitleCue.toPayload(): Map<String, Any?> = mapOf(
     "text" to text,
 )
 
+private fun MorphemeToken.toWordToken(): WordToken = WordToken(
+    surface = surface,
+    reading = reading,
+    baseForm = baseForm,
+    partOfSpeech = partOfSpeech.wireName(),
+    startOffset = startOffset,
+    endOffset = endOffset,
+    pitchAccent = pitchAccent,
+    ruby = ruby.map { RubyRunPayload(it.text, it.reading, it.startOffset, it.endOffset) },
+    deinflectionDepth = deinflectionDepth,
+)
+
 private fun WordToken.toPayload(): Map<String, Any?> = mapOf(
     "surface" to surface,
     "reading" to reading,
-    "shortMeaning" to shortMeaning,
+    "baseForm" to baseForm,
+    "partOfSpeech" to partOfSpeech,
+    "startOffset" to startOffset,
+    "endOffset" to endOffset,
+    "pitchAccent" to pitchAccent,
+    "ruby" to ruby.map(RubyRunPayload::toPayload),
+    "deinflectionDepth" to deinflectionDepth,
 )
 
-private fun DictionaryEntry.toPayload(): Map<String, Any?> = mapOf(
+private fun RubyRunPayload.toPayload(): Map<String, Any?> = mapOf(
+    "text" to text,
+    "reading" to reading,
+    "start" to start,
+    "end" to end,
+)
+
+private fun LookupResult.toPayload(): Map<String, Any?> = mapOf(
     "surface" to surface,
     "reading" to reading,
-    "meanings" to meanings,
+    "baseForm" to baseForm,
+    "partOfSpeech" to partOfSpeech,
+    "pitchAccent" to pitchAccent,
+    "frequencyRank" to frequencyRank,
+    "entries" to entries.map(LookupEntry::toPayload),
+)
+
+private fun LookupEntry.toPayload(): Map<String, Any?> = mapOf(
+    "dictionary" to dictionary,
     "tags" to tags,
-    "note" to note,
+    "meanings" to meanings,
+)
+
+private fun DictionaryInfo.toPayload(): Map<String, Any?> = mapOf(
+    "id" to id,
+    "title" to title,
+    "revision" to revision,
+    "priority" to priority,
+    "enabled" to enabled,
+    "termCount" to termCount,
+)
+
+private fun DictionaryHit.toPayload(): Map<String, Any?> = mapOf(
+    "termId" to termId,
+    "expression" to expression,
+    "reading" to reading,
+    "meanings" to meanings,
 )
 
 private fun MiningCard.toPayload(): Map<String, Any?> = mapOf(
@@ -467,8 +651,3 @@ private fun MiningCard.toPayload(): Map<String, Any?> = mapOf(
     "sourceTitle" to sourceTitle,
     "timestampMs" to timestampMs,
 )
-
-private fun formatShortTime(ms: Long): String {
-    val totalSeconds = ms.coerceAtLeast(0) / 1000
-    return "%02d:%02d".format(totalSeconds / 60, totalSeconds % 60)
-}
