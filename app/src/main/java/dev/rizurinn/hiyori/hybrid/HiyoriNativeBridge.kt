@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import dev.rizurinn.hiyori.data.BoundedTextReader
 import dev.rizurinn.hiyori.data.CardExport
 import dev.rizurinn.hiyori.data.anki.AnkiDroidApi
 import dev.rizurinn.hiyori.data.anki.AnkiField
@@ -43,9 +44,11 @@ class HiyoriNativeBridge(
     private val channel = MethodChannel(messenger, CHANNEL)
     private val store = LocalStore(activity.applicationContext)
     private val dictionary = DictionaryRepository(activity.applicationContext)
-    private val vocabulary by lazy {
-        VocabularyStore(activity.applicationContext) { store.rawLegacyCardsJson() }
-    }
+    private var vocabularyStore: VocabularyStore? = null
+    private val vocabulary: VocabularyStore
+        get() = vocabularyStore ?: VocabularyStore(
+            activity.applicationContext,
+        ) { store.rawLegacyCardsJson() }.also { vocabularyStore = it }
     private val anki = AnkiDroidApi(activity.applicationContext)
     private val io = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "hiyori-dictionary-io").apply { isDaemon = true }
@@ -409,6 +412,31 @@ class HiyoriNativeBridge(
             onIo(result) { importVocabulary(uri) }
             return true
         }
+        if (action == PendingAction.SUBTITLE) {
+            persistPermission(uri, data.flags, write = false)
+            val language = pendingSubtitleLanguage
+            val videoUri = pendingSubtitleVideoUri
+            pendingSubtitleVideoUri = null
+            // A 20 000-cue track must be read and parsed off the UI thread.
+            onIo(result) {
+                val payload = subtitlePayload(uri, language)
+                videoUri?.let { store.recordSourceSubtitle(Uri.parse(it), payload["name"] as? String) }
+                payload
+            }
+            return true
+        }
+        if (action == PendingAction.IMPORT_CARDS) {
+            onIo(result) { importCards(uri) }
+            return true
+        }
+        if (action == PendingAction.EXPORT_JSON) {
+            onIo(result) { exportCards(uri, CardFormat.JSON) }
+            return true
+        }
+        if (action == PendingAction.EXPORT_CSV) {
+            onIo(result) { exportCards(uri, CardFormat.CSV) }
+            return true
+        }
         runCatching {
             when (action) {
                 PendingAction.VIDEO -> {
@@ -417,17 +445,10 @@ class HiyoriNativeBridge(
                     store.recordSource(uri, payload["title"] as? String ?: "")
                     payload
                 }
-                PendingAction.SUBTITLE -> {
-                    persistPermission(uri, data.flags, write = false)
-                    val payload = subtitlePayload(uri, pendingSubtitleLanguage)
-                    pendingSubtitleVideoUri?.let { videoUri ->
-                        store.recordSourceSubtitle(Uri.parse(videoUri), payload["name"] as? String)
-                    }
-                    payload
-                }
-                PendingAction.IMPORT_CARDS -> importCards(uri)
-                PendingAction.EXPORT_JSON -> exportCards(uri, CardFormat.JSON)
-                PendingAction.EXPORT_CSV -> exportCards(uri, CardFormat.CSV)
+                PendingAction.SUBTITLE,
+                PendingAction.IMPORT_CARDS,
+                PendingAction.EXPORT_JSON,
+                PendingAction.EXPORT_CSV -> error("handled before")
                 PendingAction.IMPORT_DICTIONARY -> error("handled before")
                 PendingAction.EXPORT_VOCAB -> exportVocabulary(uri)
                 PendingAction.IMPORT_VOCAB -> importVocabulary(uri)
@@ -568,14 +589,12 @@ class HiyoriNativeBridge(
         }
     }
 
-    private fun readText(uri: Uri, maxChars: Int, label: String): String {
-        val text = activity.contentResolver.openInputStream(uri)
-            ?.bufferedReader(Charsets.UTF_8)
-            ?.use { it.readText() }
-            ?: error("$label kosong atau tidak dapat dibaca.")
-        require(text.length <= maxChars) { "$label terlalu besar untuk versi alpha." }
-        return text
-    }
+    private fun readText(uri: Uri, maxChars: Int, label: String): String =
+        BoundedTextReader.read(
+            { activity.contentResolver.openInputStream(uri) },
+            maxChars,
+            label,
+        )
 
     private fun persistPermission(uri: Uri, intentFlags: Int, write: Boolean) {
         runCatching {
@@ -748,7 +767,10 @@ class HiyoriNativeBridge(
         pendingResult = null
         pendingAction = null
         channel.setMethodCallHandler(null)
-        io.execute { dictionary.close() }
+        io.execute {
+            vocabularyStore?.close()
+            dictionary.close()
+        }
         io.shutdown()
     }
 

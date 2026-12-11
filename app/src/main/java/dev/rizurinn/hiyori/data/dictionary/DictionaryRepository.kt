@@ -9,6 +9,7 @@ import dev.rizurinn.hiyori.data.MorphemeToken
 import dev.rizurinn.hiyori.data.PartOfSpeech
 import dev.rizurinn.hiyori.data.lexicon.MappedLexicon
 import java.io.File
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
 /**
@@ -96,6 +97,10 @@ class DictionaryRepository(private val context: Context) {
 
         try {
             ZipFile(temp).use { zip ->
+                val entryNames = zip.entries().asSequence().map { it.name }.toList()
+                require(BankFile.isYomichanArchive(entryNames)) {
+                    "Arsip ini bukan kamus Yomichan: tidak ada berkas term_bank_*.json."
+                }
                 val banks = ArrayList<BankFile>()
                 zip.entries().asSequence().forEach { entry ->
                     val kind = BankFile.kindOf(entry.name) ?: return@forEach
@@ -108,16 +113,28 @@ class DictionaryRepository(private val context: Context) {
                         }
                     }
                 }
-                val dictionaryId = dao.insertDictionary(
-                    title = title ?: "Imported dictionary",
-                    revision = null,
-                    priority = priority,
-                )
-                val summary = YomichanImporter(dao).import(banks, dictionaryId, onProgress)
-                dao.rebuildFts()
-                synchronized(lookupCache) { lookupCache.clear() }
-                return summary
+                var dictionaryId = -1L
+                try {
+                    dictionaryId = dao.insertDictionary(
+                        title = title ?: "Imported dictionary",
+                        revision = null,
+                        priority = priority,
+                    )
+                    val summary = YomichanImporter(dao).import(banks, dictionaryId, onProgress)
+                    require(summary.termsImported > 0) {
+                        "Arsip tidak memuat istilah kamus yang dapat dibaca."
+                    }
+                    dao.rebuildFts()
+                    synchronized(lookupCache) { lookupCache.clear() }
+                    return summary
+                } catch (error: Throwable) {
+                    // A half-written bank set would leave a dictionary that answers nothing.
+                    if (dictionaryId > 0) runCatching { dao.deleteDictionary(dictionaryId) }
+                    throw error
+                }
             }
+        } catch (error: ZipException) {
+            throw IllegalStateException("Arsip ZIP rusak atau tidak dapat dibuka.", error)
         } finally {
             temp.delete()
         }

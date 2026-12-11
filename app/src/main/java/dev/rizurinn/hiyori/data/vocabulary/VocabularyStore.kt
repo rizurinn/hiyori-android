@@ -79,13 +79,28 @@ class VocabularyStore(
             put("created_at", createdAt)
             put("updated_at", now)
         }
-        val id = if (record.id > 0 && exists(record.id)) {
-            db.update("vocabulary", values, "id = ?", arrayOf(record.id.toString()))
-            record.id
-        } else {
-            db.insertOrThrow("vocabulary", null, values)
+        val id = when {
+            record.id > 0 && exists(record.id) -> {
+                values.remove("created_at")
+                db.update("vocabulary", values, "id = ?", arrayOf(record.id.toString()))
+                record.id
+            }
+            // Mining the same word from the same line twice updates the card
+            // instead of piling up duplicates in the saved list.
+            record.id <= 0 -> {
+                val existing = findId(record.expression, record.sentence, record.language)
+                if (existing > 0) {
+                    values.remove("created_at")
+                    db.update("vocabulary", values, "id = ?", arrayOf(existing.toString()))
+                    existing
+                } else {
+                    db.insertOrThrow("vocabulary", null, values)
+                }
+            }
+            else -> db.insertOrThrow("vocabulary", null, values)
         }
-        return record.copy(id = id, createdAt = createdAt, updatedAt = now)
+        val storedCreatedAt = if (id > 0 && id != record.id) createdAtOf(id) else createdAt
+        return record.copy(id = id, createdAt = storedCreatedAt, updatedAt = now)
     }
 
     fun delete(id: Long): Boolean = db.delete("vocabulary", "id = ?", arrayOf(id.toString())) > 0
@@ -123,6 +138,16 @@ class VocabularyStore(
         db.rawQuery("SELECT 1 FROM vocabulary WHERE id = ? LIMIT 1", arrayOf(id.toString())).use {
             it.moveToFirst()
         }
+
+    private fun findId(expression: String, sentence: String, language: String): Long =
+        db.rawQuery(
+            "SELECT id FROM vocabulary WHERE expression = ? AND sentence = ? AND language = ? LIMIT 1",
+            arrayOf(expression, sentence, language),
+        ).use { if (it.moveToFirst()) it.getLong(0) else -1L }
+
+    private fun createdAtOf(id: Long): Long =
+        db.rawQuery("SELECT created_at FROM vocabulary WHERE id = ? LIMIT 1", arrayOf(id.toString()))
+            .use { if (it.moveToFirst()) it.getLong(0) else 0L }
 
     private fun migrateLegacyOnce() {
         if (meta("legacy_migrated", "0") == "1") return

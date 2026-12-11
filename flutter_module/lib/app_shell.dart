@@ -340,6 +340,7 @@ class AppState extends ChangeNotifier {
   WordToken? selectedToken;
   double sheetExtent = 0;
   final ValueNotifier<int> positionNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> activeCueNotifier = ValueNotifier<int>(-1);
   String? errorMessage;
   String? notice;
   HiyoriThemeMode themeMode = HiyoriThemeMode.system;
@@ -601,6 +602,7 @@ class AppState extends ChangeNotifier {
           .where((cue) => cue.text.isNotEmpty)
           .toList(growable: false);
       currentCueIndex = cues.isEmpty ? -1 : 0;
+      activeCueNotifier.value = currentCueIndex;
       notice = '${cues.length} baris ${subtitleName ?? 'subtitle'} dimuat.';
     } on PlatformException catch (error) {
       errorMessage = error.message ?? 'Gagal membuka subtitle.';
@@ -608,42 +610,81 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<List<WordToken>> tokenize(String text) async {
+  static const int tokenCacheLimit = 96;
+  final Map<String, List<WordToken>> _tokenCache = <String, List<WordToken>>{};
+  final Map<String, Future<List<WordToken>>> _tokenInFlight =
+      <String, Future<List<WordToken>>>{};
+
+  /// Tokenizes [text] through the native tagger, reusing a bounded LRU cache so
+  /// scrolling a long subtitle track never re-queues the same sentence.
+  Future<List<WordToken>> tokenize(String text) {
+    final key = '${language.nativeCode}\u0000$text';
+    final cached = _tokenCache[key];
+    if (cached != null) return Future<List<WordToken>>.value(cached);
+    final pending = _tokenInFlight[key];
+    if (pending != null) return pending;
+    final future = _tokenizeRemote(text, key);
+    _tokenInFlight[key] = future;
+    return future;
+  }
+
+  Future<List<WordToken>> _tokenizeRemote(String text, String key) async {
+    List<WordToken> tokens;
+    var failed = false;
     try {
       final result = await hiyoriChannel.invokeListMethod<Object?>('tokenize', {
         'text': text,
         'language': language.nativeCode,
       });
-      return (result ?? const <Object?>[])
+      tokens = (result ?? const <Object?>[])
           .whereType<Map<Object?, Object?>>()
           .map(WordToken.fromMap)
           .where((token) => token.surface.isNotEmpty)
           .toList(growable: false);
     } on PlatformException catch (error) {
+      failed = true;
       errorMessage = error.message ?? 'Tokenisasi gagal.';
       notifyListeners();
-      return text.characters
+      tokens = text.characters
           .map((char) => WordToken(surface: char))
           .toList(growable: false);
     }
+    _tokenInFlight.remove(key);
+    if (!failed && tokens.isNotEmpty) {
+      _tokenCache[key] = tokens;
+      while (_tokenCache.length > tokenCacheLimit) {
+        _tokenCache.remove(_tokenCache.keys.first);
+      }
+    }
+    return tokens;
   }
 
+  int _lookupEpoch = 0;
+
+  /// Opens the offline dictionary for [token]. Rapid taps are latest-wins: a
+  /// slow earlier lookup can never overwrite the sheet of a newer selection.
   Future<void> lookup(WordToken token) async {
+    final epoch = ++_lookupEpoch;
     lookupLoading = true;
     selectedToken = token;
     notifyListeners();
+    LookupResult? resolved;
+    String? failure;
     try {
       final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
         'lookup',
         {'surface': token.surface, 'partOfSpeech': token.partOfSpeech},
       );
-      selectedLookup = result == null
+      resolved = result == null
           ? LookupResult(surface: token.surface, reading: token.reading)
           : LookupResult.fromMap(result);
     } on PlatformException catch (error) {
-      errorMessage = error.message ?? 'Kamus offline gagal dijalankan.';
-      selectedLookup = LookupResult(surface: token.surface, reading: token.reading);
+      failure = error.message ?? 'Kamus offline gagal dijalankan.';
+      resolved = LookupResult(surface: token.surface, reading: token.reading);
     }
+    if (epoch != _lookupEpoch) return;
+    if (failure != null) errorMessage = failure;
+    selectedLookup = resolved;
     lookupLoading = false;
     notifyListeners();
   }
@@ -661,6 +702,11 @@ class AppState extends ChangeNotifier {
   Future<void> nudgeSubtitleOffset(int deltaMs) async {
     final next = (subtitleOffsetMs + deltaMs).clamp(-10000, 10000);
     subtitleOffsetMs = next;
+    activeCueNotifier.value = findActiveCueIndex(
+      cues,
+      positionNotifier.value,
+      subtitleOffsetMs,
+    );
     notifyListeners();
     await hiyoriChannel.invokeMethod<void>('setSubtitleOffset', {'offsetMs': next});
   }
@@ -1091,6 +1137,7 @@ class AppState extends ChangeNotifier {
 
   void updateCueForPosition(int positionMs) {
     final index = findActiveCueIndex(cues, positionMs, subtitleOffsetMs);
+    activeCueNotifier.value = index;
     if (index != currentCueIndex) {
       currentCueIndex = index;
       notifyListeners();
@@ -1101,6 +1148,7 @@ class AppState extends ChangeNotifier {
     if (cues.isEmpty) return;
     final safe = index.clamp(0, cues.length - 1);
     currentCueIndex = safe;
+    activeCueNotifier.value = safe;
     controller.seekTo(cues[safe].startMs + subtitleOffsetMs);
     notifyListeners();
   }
@@ -1141,6 +1189,16 @@ class AppState extends ChangeNotifier {
   void consumeMessages() {
     errorMessage = null;
     notice = null;
+  }
+
+  @override
+  void dispose() {
+    hiyoriChannel.setMethodCallHandler(null);
+    positionNotifier.dispose();
+    activeCueNotifier.dispose();
+    _tokenCache.clear();
+    _tokenInFlight.clear();
+    super.dispose();
   }
 }
 
@@ -2649,10 +2707,15 @@ class _CueToolsState extends State<CueTools> {
   @override
   Widget build(BuildContext context) {
     final query = searchController.text.trim().toLowerCase();
-    final indexed = widget.state.cues.indexed.where(
-      (entry) => query.isEmpty || entry.$2.text.toLowerCase().contains(query),
-    );
     final AppState state = widget.state;
+    // Materialise the filtered indices once. `where` + `elementAt` on a lazy
+    // iterable costs O(n) per row, which makes a 2 000-cue track quadratic.
+    final List<int> visible = <int>[];
+    for (var i = 0; i < state.cues.length; i++) {
+      if (query.isEmpty || state.cues[i].text.toLowerCase().contains(query)) {
+        visible.add(i);
+      }
+    }
     return SectionCard(
       title: 'Transcript · ${state.cues.length} cues',
       child: Column(
@@ -2696,44 +2759,49 @@ class _CueToolsState extends State<CueTools> {
             ),
           ),
           const SizedBox(height: 8),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 360),
-            child: AnimatedPadding(
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOut,
-              padding: EdgeInsets.only(bottom: state.sheetExtent),
-              child: ListView.builder(
-                controller: scrollController,
-                shrinkWrap: true,
-                itemCount: indexed.length,
-                itemBuilder: (context, visibleIndex) {
-                  final entry = indexed.elementAt(visibleIndex);
-                  final index = entry.$1;
-                  final cue = entry.$2;
-                  return ValueListenableBuilder<int>(
-                    valueListenable: state.positionNotifier,
-                    builder: (context, positionMs, _) {
-                      final bool active =
-                          findActiveCueIndex(
-                            state.cues,
-                            positionMs,
-                            state.subtitleOffsetMs,
-                          ) ==
-                          index;
-                      return ListTile(
-                        dense: true,
-                        selected: active,
-                        leading: Text(formatTime(cue.startMs)),
-                        title: Text(cue.text),
-                        trailing: const Icon(Icons.play_arrow, size: 18),
-                        onTap: () => state.seekToCue(cue),
-                      );
-                    },
-                  );
-                },
+          if (visible.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: HiyoriSpace.md),
+              child: Text(
+                state.cues.isEmpty
+                    ? 'Belum ada subtitle dimuat. Buka berkas .srt, .vtt, atau .ass dari pemutar.'
+                    : 'Tidak ada baris yang cocok dengan “$query”.',
+                style: TextStyle(
+                  color: HiyoriTokens.of(context).palette.textMuted,
+                ),
+              ),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 360),
+              child: AnimatedPadding(
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOut,
+                padding: EdgeInsets.only(bottom: state.sheetExtent),
+                child: ListView.builder(
+                  controller: scrollController,
+                  shrinkWrap: true,
+                  itemCount: visible.length,
+                  itemBuilder: (context, visibleIndex) {
+                    final index = visible[visibleIndex];
+                    final cue = state.cues[index];
+                    return ValueListenableBuilder<int>(
+                      valueListenable: state.activeCueNotifier,
+                      builder: (context, activeIndex, _) {
+                        return ListTile(
+                          dense: true,
+                          selected: activeIndex == index,
+                          leading: Text(formatTime(cue.startMs)),
+                          title: Text(cue.text),
+                          trailing: const Icon(Icons.play_arrow, size: 18),
+                          onTap: () => state.seekToCue(cue),
+                        );
+                      },
+                    );
+                  },
+                ),
               ),
             ),
-          ),
         ],
       ),
     );

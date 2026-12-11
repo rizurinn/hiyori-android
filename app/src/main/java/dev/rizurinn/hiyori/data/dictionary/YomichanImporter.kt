@@ -206,6 +206,10 @@ class BankFile(val name: String, val kind: BankKind, private val read: ((String)
             entryName.substringAfterLast('/').startsWith("term_bank_") -> BankKind.TERM
             else -> null
         }
+
+        /** True when the archive holds at least one Yomichan term bank. */
+        fun isYomichanArchive(entryNames: List<String>): Boolean =
+            entryNames.any { kindOf(it) == BankKind.TERM }
     }
 }
 

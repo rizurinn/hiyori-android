@@ -22,11 +22,13 @@ class AnkiDroidApi(private val context: Context) {
     fun hasPermission(): Boolean =
         context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
 
-    fun status(): AnkiStatus = when {
-        !isInstalled() -> AnkiStatus.NotInstalled
-        !hasPermission() -> AnkiStatus.PermissionMissing
-        else -> AnkiStatus.Ready
-    }
+    fun status(): AnkiStatus = runCatching {
+        when {
+            !isInstalled() -> AnkiStatus.NotInstalled
+            !hasPermission() -> AnkiStatus.PermissionMissing
+            else -> AnkiStatus.Ready
+        }
+    }.getOrElse { AnkiStatus.Error(it.message ?: "AnkiDroid tidak dapat diakses.") }
 
     fun decks(): List<AnkiDeck> = runCatching {
         val bundle = call("getDeckList") ?: return emptyList()

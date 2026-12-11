@@ -16,7 +16,7 @@
 | **M2** | Navigation & Screen Architecture | `COMPLETE` | `PASS` — 2026-12-11 11:28 UTC: `flutter analyze` 0 issues, `flutter test` 100/100, 18/18 light+dark renders at 390/834/1280, `assembleDebug`+34 JVM tests, lint 0 errors |
 | **M3** | Immersion Engine, Furigana, Pitch & Dictionary | `COMPLETE` | `PASS` — 2026-12-11: `flutter analyze` 0 issues, `flutter test` 107/107, `build aar --debug` OK, `assembleDebug`+74 JVM tests, lint 0 errors |
 | **M4** | Vocabulary Mining, AnkiDroid Export & Settings | `COMPLETE` | `PASS` — 2026-12-11 13:29 UTC: `flutter analyze` 0 issues, `flutter test` 117/117, `build aar --debug` OK, `assembleDebug`+94 JVM tests, lint 0 errors / 35 warnings |
-| **M5** | Performance Optimization & End-to-End QA | `NOT STARTED` | `PENDING` |
+| **M5** | Performance Optimization & End-to-End QA | `COMPLETE` | `PASS` — 2026-12-11 13:46 UTC: `flutter analyze` 0 issues, `flutter test` 122/122, `build aar --debug` OK, `assembleDebug`+111 JVM tests, lint 0 errors / 35 warnings |
 
 ---
 
@@ -53,9 +53,18 @@
 - [x] Port the Settings screen with live controls for font size, furigana visibility, pitch-accent display, dictionary behavior, and theme mode.
 
 ## Milestone 5: Performance Optimization & End-to-End QA
-- [ ] Optimize rendering and memory usage for long Japanese texts, large subtitle files, and fast local dictionary queries.
-- [ ] Harden edge cases: offline mode, missing dictionary entries, malformed text/subtitle inputs, and missing AnkiDroid installation.
-- [ ] Run full build, static analysis, and end-to-end user flow verification across all screens.
+- [x] Optimize rendering and memory usage for long Japanese texts, large subtitle files, and fast local dictionary queries.
+  - Transcript list materialises filtered indices once (was `where` + `elementAt`, O(n²) at 2 000+ cues) and rows listen to a single `activeCueNotifier` instead of re-running `findActiveCueIndex` per row per 100 ms tick.
+  - `AppState.tokenize` now has a 96-sentence LRU cache plus in-flight de-duplication.
+  - Subtitle read + parse moved off the UI thread (`onIo`); `BoundedTextReader` streams with a character budget instead of `readText()` into the heap, with a CP932 fallback for legacy files.
+  - `VocabularyStore` was never closed on dispose → now closed with the lexicon.
+- [x] Harden edge cases: offline mode, missing dictionary entries, malformed text/subtitle inputs, and missing AnkiDroid installation.
+  - Non-UTF-8 / empty / oversized / binary files: strict decode → Shift_JIS retry → clear `IllegalArgumentException`.
+  - Non-Yomichan or corrupt `.zip`: rejected before a dictionary row is written; a failed import rolls its row back.
+  - Duplicate mining of the same expression + source line updates the existing card instead of inserting a second one.
+  - `AnkiDroidApi.status()` is exception-safe (permission revoked / provider unavailable → `NotInstalled`/`Error`, never a crash).
+  - Missing dictionary entry and empty transcript keep their existing empty states; empty-search and no-subtitle states added.
+- [x] Run full build, static analysis, and end-to-end user flow verification across all screens.
 
 ---
 
@@ -181,3 +190,18 @@ Flutter 3.50.3 / Dart 3.14.3, Android SDK 36 (platform 36, build-tools 36.0.0, p
   - `./gradlew --offline :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL in 30s`, 94/94 JVM tests (0 failures, 0 skipped), lint `0 errors, 35 warnings`
   - Not verified: no emulator/device run, so the AnkiDroid ContentProvider contract and the share-sheet fallback are covered by unit tests and code only.
 - **Next Step:** Milestone 5 — performance for long texts and subtitle tracks, edge-case hardening, end-to-end walkthrough.
+
+### 2026-12-11 — Milestone 5: Performance, Edge-Case Hardening & QA
+- **Active Milestone:** M5 (final)
+- **Completed Tasks:** Windowed transcript rendering; tokenizer LRU + in-flight de-dupe; latest-wins dictionary lookups; subtitle read/parse moved off the UI thread; bounded streaming text decode with CP932 fallback; Yomichan archive validation and import rollback; duplicate-mining de-duplication; exception-safe AnkiDroid status; `VocabularyStore` closed on dispose; empty-search/no-subtitle transcript states.
+- **Modified Files:** `data/BoundedTextReader.kt` (new), `hybrid/HiyoriNativeBridge.kt`, `data/dictionary/DictionaryRepository.kt`, `data/dictionary/YomichanImporter.kt`, `data/vocabulary/VocabularyStore.kt`, `data/anki/AnkiDroidApi.kt`, `flutter_module/lib/app_shell.dart`, new tests `BoundedTextReaderTest`, `SubtitleEdgeCaseTest`, `YomichanArchiveGuardTest`, `flutter_module/test/performance_test.dart`.
+- **Performance decisions:** transcript filtering is O(n) per build with O(1) row lookup and no per-row binary search; token cache capped at 96 sentences; subtitle parsing bounded by `MAX_SUBTITLE_CHARS` while streaming (no full-file heap read); SQLite untouched (WAL, 4 MB cache from M3).
+- **Verification Result (final code, 2026-12-11 13:46 UTC):**
+  - `flutter analyze --no-pub` → `No issues found!`
+  - `flutter test --no-pub` → 122/122 passed (5 new in `performance_test.dart`, including a 2 000-cue windowing test)
+  - `flutter build aar --debug` → exit 0 (`flutter_debug-1.0.aar` written)
+  - `./gradlew --offline :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 111/111 JVM tests (17 new: BoundedTextReader 7, SubtitleEdgeCase 7, YomichanArchiveGuard 3), lint `0 errors, 35 warnings`
+- **Lint review:** unchanged warning set from M4 — 28 × `UseKtx` (cosmetic KTX rewrites of `Uri.parse`/`SharedPreferences.edit`/`SQLiteDatabase.transaction`), 1 × `ObsoleteSdkInt` (resource folder `mipmap-anydpi-v26`), 5 × dependency/SDK version suggestions (need network or a compileSdk change, out of scope). None introduced by M5.
+- **Not verified:** no emulator/device run — AnkiDroid provider contract, Media3 subtitle rendering and IME/inset behaviour remain covered by unit tests and code only.
+- **Next Step:** Project complete (M0–M5). Future work: on-device QA pass and the deferred lint cleanups above.
+
