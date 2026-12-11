@@ -5,6 +5,14 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import dev.rizurinn.hiyori.data.CardExport
+import dev.rizurinn.hiyori.data.anki.AnkiDroidApi
+import dev.rizurinn.hiyori.data.anki.AnkiField
+import dev.rizurinn.hiyori.data.anki.AnkiFieldMapping
+import dev.rizurinn.hiyori.data.anki.AnkiNoteBuilder
+import dev.rizurinn.hiyori.data.anki.AnkiStatus
+import dev.rizurinn.hiyori.data.vocabulary.VocabularyCodec
+import dev.rizurinn.hiyori.data.vocabulary.VocabularyRecord
+import dev.rizurinn.hiyori.data.vocabulary.VocabularyStore
 import dev.rizurinn.hiyori.data.LocalStore
 import dev.rizurinn.hiyori.data.LookupEntry
 import dev.rizurinn.hiyori.data.LookupResult
@@ -35,6 +43,10 @@ class HiyoriNativeBridge(
     private val channel = MethodChannel(messenger, CHANNEL)
     private val store = LocalStore(activity.applicationContext)
     private val dictionary = DictionaryRepository(activity.applicationContext)
+    private val vocabulary by lazy {
+        VocabularyStore(activity.applicationContext) { store.rawLegacyCardsJson() }
+    }
+    private val anki = AnkiDroidApi(activity.applicationContext)
     private val io = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "hiyori-dictionary-io").apply { isDaemon = true }
     }
@@ -127,11 +139,72 @@ class HiyoriNativeBridge(
                     arrayOf("application/zip", "application/x-zip-compressed", "*/*"),
                     result,
                 )
-                "saveCard" -> {
-                    val card = call.toMiningCard()
-                    val cards = CardExport.merge(store.loadCards(), listOf(card))
-                    store.saveCards(cards)
-                    result.success(mapOf("cards" to cards.map(MiningCard::toPayload)))
+                "saveCard" -> onIo(result) {
+                    val record = call.toVocabularyRecord()
+                    val saved = vocabulary.upsert(record)
+                    mapOf(
+                        "record" to VocabularyCodec.toMap(saved),
+                        "vocabulary" to vocabulary.list().map(VocabularyCodec::toMap),
+                    )
+                }
+                "vocabulary" -> onIo(result) {
+                    vocabulary.list().map(VocabularyCodec::toMap)
+                }
+                "deleteVocabulary" -> onIo(result) {
+                    vocabulary.delete(call.long("id"))
+                    vocabulary.list().map(VocabularyCodec::toMap)
+                }
+                "setVocabularyState" -> onIo(result) {
+                    vocabulary.setState(call.long("id"), call.argument<Number>("state")?.toInt() ?: 0)
+                    vocabulary.list().map(VocabularyCodec::toMap)
+                }
+                "exportVocabularyBackup" -> launchCreateDocument(
+                    PendingAction.EXPORT_VOCAB,
+                    "application/json",
+                    "hiyori-vocabulary.json",
+                    result,
+                )
+                "importVocabularyBackup" -> launchOpenDocument(
+                    PendingAction.IMPORT_VOCAB,
+                    arrayOf("application/json", "text/plain", "*/*"),
+                    result,
+                )
+                "shareVocabularyCsv" -> {
+                    shareVocabularyCsv(call.argument<String>("mapping"))
+                    result.success(null)
+                }
+                "ankiStatus" -> onIo(result) { ankiPayload() }
+                "ankiDecks" -> onIo(result) {
+                    mapOf(
+                        "status" to ankiStatusName(),
+                        "decks" to anki.decks().map { mapOf("id" to it.id, "name" to it.name) },
+                        "models" to anki.models().map { mapOf("id" to it.id, "name" to it.name) },
+                    )
+                }
+                "ankiFields" -> onIo(result) {
+                    mapOf("fields" to anki.fields(call.long("modelId")))
+                }
+                "ankiRequestPermission" -> {
+                    activity.requestPermissions(arrayOf(AnkiDroidApi.PERMISSION), AnkiDroidApi.REQUEST_CODE)
+                    result.success(ankiStatusName())
+                }
+                "ankiExport" -> onIo(result) {
+                    exportToAnki(call)
+                }
+                "setReaderPreferences" -> {
+                    call.argument<Number>("fontScale")?.toFloat()?.let(store::saveReaderFontScale)
+                    call.argument<Number>("rubyScale")?.toFloat()?.let(store::saveRubyScale)
+                    call.argument<Boolean>("furiganaVisible")?.let(store::saveFuriganaVisible)
+                    call.argument<Boolean>("pitchVisible")?.let(store::savePitchVisible)
+                    result.success(null)
+                }
+                "setThemeMode" -> {
+                    store.saveThemeMode(call.string("mode").ifBlank { "system" })
+                    result.success(null)
+                }
+                "setAnkiMapping" -> {
+                    store.saveAnkiMappingJson(call.string("mapping").ifBlank { null })
+                    result.success(null)
                 }
                 "setLanguage" -> {
                     store.saveLanguage(call.language())
@@ -262,6 +335,14 @@ class HiyoriNativeBridge(
             "playerVolume" to store.loadPlayerVolume(),
             "seekIntervalMs" to store.loadSeekIntervalMs(),
             "cards" to store.loadCards().map(MiningCard::toPayload),
+            "vocabulary" to vocabulary.list().map(VocabularyCodec::toMap),
+            "readerFontScale" to store.loadReaderFontScale(),
+            "rubyScale" to store.loadRubyScale(),
+            "furiganaVisible" to store.loadFuriganaVisible(),
+            "pitchVisible" to store.loadPitchVisible(),
+            "themeMode" to store.loadThemeMode(),
+            "ankiMapping" to store.loadAnkiMappingJson(),
+            "ankiStatus" to ankiStatusName(),
             "sources" to store.loadSources().map(MediaSource::toPayload),
             "externalVideo" to externalVideoUri?.let(::videoPayload),
         )
@@ -320,6 +401,14 @@ class HiyoriNativeBridge(
             importDictionary(uri, result)
             return true
         }
+        if (action == PendingAction.EXPORT_VOCAB) {
+            onIo(result) { exportVocabulary(uri) }
+            return true
+        }
+        if (action == PendingAction.IMPORT_VOCAB) {
+            onIo(result) { importVocabulary(uri) }
+            return true
+        }
         runCatching {
             when (action) {
                 PendingAction.VIDEO -> {
@@ -340,6 +429,8 @@ class HiyoriNativeBridge(
                 PendingAction.EXPORT_JSON -> exportCards(uri, CardFormat.JSON)
                 PendingAction.EXPORT_CSV -> exportCards(uri, CardFormat.CSV)
                 PendingAction.IMPORT_DICTIONARY -> error("handled before")
+                PendingAction.EXPORT_VOCAB -> exportVocabulary(uri)
+                PendingAction.IMPORT_VOCAB -> importVocabulary(uri)
             }
         }.onSuccess(result::success).onFailure {
             result.error("FILE_IO", it.message ?: "File tidak dapat diproses.", null)
@@ -494,6 +585,135 @@ class HiyoriNativeBridge(
         }
     }
 
+
+    private fun ankiStatusName(): String = when (val status = anki.status()) {
+        AnkiStatus.Ready -> "ready"
+        AnkiStatus.NotInstalled -> "notInstalled"
+        AnkiStatus.PermissionMissing -> "permissionMissing"
+        is AnkiStatus.Error -> "error:" + status.message
+    }
+
+    private fun ankiPayload(): Map<String, Any?> = mapOf(
+        "status" to ankiStatusName(),
+        "decks" to anki.decks().map { mapOf("id" to it.id, "name" to it.name) },
+        "models" to anki.models().map { mapOf("id" to it.id, "name" to it.name) },
+        "mapping" to store.loadAnkiMappingJson(),
+    )
+
+    private fun mappingFrom(raw: String?): AnkiFieldMapping {
+        val json = raw ?: store.loadAnkiMappingJson() ?: return AnkiFieldMapping()
+        val map = dev.rizurinn.hiyori.data.dictionary.MiniJson.objectOrNull(json)
+            ?: return AnkiFieldMapping()
+        val fields = LinkedHashMap<AnkiField, String>()
+        (map["fields"] as? Map<*, *>)?.forEach { (key, value) ->
+            AnkiField.fromKey(key?.toString())?.let { field ->
+                val name = value?.toString().orEmpty()
+                if (name.isNotBlank()) fields[field] = name
+            }
+        }
+        return AnkiFieldMapping(
+            deckName = map["deckName"]?.toString()?.ifBlank { null } ?: AnkiFieldMapping.DEFAULT_DECK,
+            noteType = map["noteType"]?.toString()?.ifBlank { null } ?: AnkiFieldMapping.DEFAULT_NOTE_TYPE,
+            fields = fields,
+        )
+    }
+
+    /**
+     * Exports the selected (or every) mined word to AnkiDroid. When AnkiDroid is
+     * missing or unpermissioned the caller gets a [fallback] flag plus the TSV
+     * deck, so the UI can offer a share sheet instead of failing.
+     */
+    private fun exportToAnki(call: MethodCall): Map<String, Any?> {
+        val mapping = mappingFrom(call.argument<String>("mapping"))
+        val ids = (call.argument<List<*>>("ids") ?: emptyList<Any?>())
+            .mapNotNull { (it as? Number)?.toLong() }
+        val all = vocabulary.list()
+        val records = if (ids.isEmpty()) all else all.filter { it.id in ids }
+
+        val status = anki.status()
+        if (status != AnkiStatus.Ready) {
+            return mapOf(
+                "status" to ankiStatusName(),
+                "fallback" to true,
+                "deck" to tsvDeck(records, mapping),
+                "exported" to 0,
+                "total" to records.size,
+            )
+        }
+
+        val deck = anki.decks().firstOrNull { it.name == mapping.deckName }
+            ?: anki.decks().firstOrNull()
+        val model = anki.models().firstOrNull { it.name == mapping.noteType }
+            ?: anki.models().firstOrNull()
+        if (deck == null || model == null) {
+            return mapOf(
+                "status" to "noDeck",
+                "fallback" to true,
+                "deck" to tsvDeck(records, mapping),
+                "exported" to 0,
+                "total" to records.size,
+            )
+        }
+        val noteFields = anki.fields(model.id)
+        var exported = 0
+        var firstError: String? = null
+        records.forEach { record ->
+            val values = AnkiNoteBuilder.orderedValues(record, mapping, noteFields)
+            val outcome = anki.addNote(deck.id, model.id, values)
+            outcome.onSuccess { exported++ }
+                .onFailure { if (firstError == null) firstError = it.message }
+        }
+        return mapOf(
+            "status" to if (firstError == null) "ready" else "partial",
+            "fallback" to false,
+            "exported" to exported,
+            "total" to records.size,
+            "deck" to "",
+            "deckName" to deck.name,
+            "error" to firstError,
+        )
+    }
+
+    private fun tsvDeck(records: List<VocabularyRecord>, mapping: AnkiFieldMapping): String =
+        buildString {
+            appendLine(AnkiNoteBuilder.tsvHeader(mapping))
+            records.forEach { appendLine(AnkiNoteBuilder.tsvRow(it, mapping)) }
+        }
+
+    private fun shareVocabularyCsv(rawMapping: String?) {
+        val mapping = mappingFrom(rawMapping)
+        val deck = tsvDeck(vocabulary.list(), mapping)
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_SUBJECT, "Hiyori vocabulary deck")
+            putExtra(Intent.EXTRA_TEXT, deck)
+        }
+        activity.startActivity(Intent.createChooser(share, "Export vocabulary deck"))
+    }
+
+    private fun exportVocabulary(uri: Uri): Map<String, Any?> {
+        val records = vocabulary.list()
+        val json = VocabularyCodec.toJson(records)
+        activity.contentResolver.openOutputStream(uri, "wt")
+            ?.bufferedWriter(Charsets.UTF_8)
+            ?.use { it.write(json) }
+            ?: error("Lokasi ekspor tidak dapat ditulis.")
+        persistPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION, write = true)
+        return mapOf("exported" to records.size, "uri" to uri.toString())
+    }
+
+    private fun importVocabulary(uri: Uri): Map<String, Any?> {
+        val json = readText(uri, MAX_CARD_FILE_CHARS, "Backup kosakata")
+        val records = VocabularyCodec.fromJson(json)
+        require(records.isNotEmpty()) { "Backup tidak berisi kartu kosakata yang valid." }
+        val total = vocabulary.replaceAll(records)
+        return mapOf(
+            "imported" to records.size,
+            "total" to total,
+            "vocabulary" to vocabulary.list().map(VocabularyCodec::toMap),
+        )
+    }
+
     private fun formatShortTime(timestampMs: Long): String {
         val totalSeconds = (timestampMs / 1000).coerceAtLeast(0)
         val hours = totalSeconds / 3600
@@ -539,6 +759,8 @@ class HiyoriNativeBridge(
         EXPORT_JSON,
         EXPORT_CSV,
         IMPORT_DICTIONARY,
+        EXPORT_VOCAB,
+        IMPORT_VOCAB,
     }
 
     private enum class CardFormat { JSON, CSV }
@@ -561,6 +783,23 @@ private val StudyLanguage.displayName: String
     get() = if (this == StudyLanguage.JAPANESE) "Jepang" else "Mandarin"
 private val StudyLanguage.bcp47: String
     get() = if (this == StudyLanguage.JAPANESE) "ja" else "zh"
+
+private fun MethodCall.toVocabularyRecord(): VocabularyRecord {
+    val map = argumentsMap()
+    return VocabularyRecord(
+        id = long("id"),
+        expression = string("expression"),
+        reading = string("reading"),
+        pitchAccent = (map["pitchAccent"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty(),
+        meaning = string("meaning"),
+        sentence = string("sentence"),
+        sourceTitle = string("sourceTitle"),
+        startMs = long("startMs"),
+        endMs = long("endMs"),
+        language = string("language").ifBlank { "JAPANESE" },
+        learningState = (map["learningState"] as? Number)?.toInt() ?: 0,
+    )
+}
 
 private fun MethodCall.toMiningCard(): MiningCard = MiningCard(
     expression = string("expression"),

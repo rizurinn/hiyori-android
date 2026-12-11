@@ -15,7 +15,7 @@
 | **M1** | Design System & Adaptive Theme (`miteiru` UI) | `COMPLETE` | `PASS` — 2026-12-11 11:07 UTC: `flutter analyze` 0 issues, `flutter test` 79/79, `build aar` OK, 6/6 light+dark renders at 390/834/1280, `assembleDebug`+23 JVM tests, lint 0 errors |
 | **M2** | Navigation & Screen Architecture | `COMPLETE` | `PASS` — 2026-12-11 11:28 UTC: `flutter analyze` 0 issues, `flutter test` 100/100, 18/18 light+dark renders at 390/834/1280, `assembleDebug`+34 JVM tests, lint 0 errors |
 | **M3** | Immersion Engine, Furigana, Pitch & Dictionary | `COMPLETE` | `PASS` — 2026-12-11: `flutter analyze` 0 issues, `flutter test` 107/107, `build aar --debug` OK, `assembleDebug`+74 JVM tests, lint 0 errors |
-| **M4** | Vocabulary Mining, AnkiDroid Export & Settings | `NOT STARTED` | `PENDING` |
+| **M4** | Vocabulary Mining, AnkiDroid Export & Settings | `COMPLETE` | `PASS` — 2026-12-11 13:29 UTC: `flutter analyze` 0 issues, `flutter test` 117/117, `build aar --debug` OK, `assembleDebug`+94 JVM tests, lint 0 errors / 35 warnings |
 | **M5** | Performance Optimization & End-to-End QA | `NOT STARTED` | `PENDING` |
 
 ---
@@ -48,9 +48,9 @@
 - [x] Offline SQLite FTS dictionary (bundled jmdict-simplified + streaming Yomichan import), deinflection, memory-mapped lexicon; memory budgets enforced (no full-file heap reads, 500-row import batches, 4 MB SQLite cache, LRU caches 256 tokens / 128 lookups).
 
 ## Milestone 4: Vocabulary Mining, AnkiDroid Export & Settings
-- [ ] Implement local database persistence for saved vocabulary paired with exact source sentence context and timestamps.
-- [ ] Integrate AnkiDroid API export with field mapping (target word, reading, pitch accent, definition, full sentence, audio/frame context).
-- [ ] Port the Settings screen with live controls for font size, furigana visibility, pitch-accent display, dictionary behavior, and theme mode.
+- [x] Implement local database persistence for saved vocabulary paired with exact source sentence context and timestamps.
+- [x] Integrate AnkiDroid API export with field mapping (target word, reading, pitch accent, definition, full sentence, audio/frame context).
+- [x] Port the Settings screen with live controls for font size, furigana visibility, pitch-accent display, dictionary behavior, and theme mode.
 
 ## Milestone 5: Performance Optimization & End-to-End QA
 - [ ] Optimize rendering and memory usage for long Japanese texts, large subtitle files, and fast local dictionary queries.
@@ -164,3 +164,20 @@ Flutter 3.50.3 / Dart 3.14.3, Android SDK 36 (platform 36, build-tools 36.0.0, p
 - **Modified Files:** `app/src/main/java/dev/rizurinn/hiyori/data/{DeinflectRules,Deinflector,JapaneseSegmenter,RubyAligner,MorphemeToken,LanguageEngine,StudyModels}.kt`, `data/lexicon/`, `data/dictionary/`, `hybrid/HiyoriNativeBridge.kt`, `app/src/main/assets/dictionary/` (20.5 MB sqlite.gz + 21.5 MB lexicon), `tools/build_dictionary_assets.py`, `flutter_module/lib/{reader/,dictionary/,main.dart}`, tests (`DeinflectorTest`, `SegmenterTest`, `RubyAlignerTest`, `BundledLexiconTest`, `dictionary/*Test`, `dictionary_sheet_test.dart`).
 - **Verification Result:** PASS — `flutter analyze` 0 issues; `flutter test` 107/107; `flutter build aar --debug` exit 0; `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` BUILD SUCCESSFUL, 74 JVM tests 0 failures, lint 0 errors / 26 warnings.
 - **Next Step:** Milestone 4 — vocabulary mining persistence, AnkiDroid export, settings screen.
+
+### 2026-12-11 — Milestone 4: Vocabulary Mining, AnkiDroid Export & Settings
+- **Active Milestone:** M4
+- **Completed Tasks:**
+  - Persistence: `VocabularyStore` writes SQLite in `noBackupFilesDir` (`VocabularyRecord`: expression, reading, pitch positions, meaning, source sentence, source title, `startMs`/`endMs`, learning state 0/1/2); the alpha's SharedPreferences card list is migrated on first open; `VocabularyCodecTest` covers round-trip and migration.
+  - AnkiDroid: `AnkiDroidApi` talks to AnkiDroid's public ContentProvider (`com.ichi2.anki.flashcards`, the `com.ichi2.anki.api` surface) for deck/note-type listing, add note and the permission handshake; `AnkiModels` holds the eight export fields (word, reading, pitch, meaning, sentence, source, timestamp, extra) and renders pitch HTML; `AnkiNoteBuilderTest` pins the mora split (`がっこう` = 4 mora) and the four accent patterns. Without AnkiDroid the export falls back to a TSV deck through the share sheet.
+  - Bridge: `HiyoriNativeBridge` gained `vocabulary`/`saveCard`/`deleteVocabulary`/`setVocabularyState`/`setAnkiMapping`/`ankiExport`/`ankiDecks`/`setReaderPreferences`/`dictionaries`/`setDictionaryEnabled`/`setThemeMode`.
+  - UI: Cards page rebuilt as Saved Vocabulary (search, All/Baru/Belajar/Hafal chips with counts, tap-to-cycle state, edit dialog, delete confirm, per-word and bulk Anki export, JSON/CSV backup, source title + timestamp, pitch diagram, loading/error/both empty states); Settings gained reader typography (font/ruby sliders, furigana and pitch switches, live preview, reset), offline dictionaries (enable switches, entry counts, Yomichan import with progress) and AnkiDroid (status, deck and note-type pickers, field mapping editor); `main.dart` is now a thin entry that imports and re-exports `app_shell.dart`.
+- **Modified Files:** `app/src/main/AndroidManifest.xml`, `data/LocalStore.kt`, `hybrid/HiyoriNativeBridge.kt`, new `data/anki/{AnkiDroidApi,AnkiModels}.kt`, new `data/vocabulary/{VocabularyRecord,VocabularyStore}.kt`, new tests `AnkiNoteBuilderTest`/`VocabularyCodecTest`, `flutter_module/lib/app_shell.dart`, new `lib/vocabulary/vocabulary_models.dart`, `lib/dictionary/dictionary_panel.dart`, `lib/reader/ruby_text.dart`, `lib/theme/hiyori_theme.dart`, new `test/vocabulary_test.dart`, `test/widget_test.dart`.
+- **Fixed during verification:** `main.dart` used `export` alone, so `HiyoriApp` did not resolve inside its own library (`creation_with_non_type`); it now imports and exports. A Home transcript row of five offset buttons overflowed by 319 px at 390 px width — replaced with a `Wrap`. The Anki save row overflowed 88 px and the deck/note dropdowns 20 px — both fixed (`Wrap`, `isExpanded: true`). Settings never loaded the dictionary list; `_DictionarySection` now refreshes on first build. `setThemeMode` fired an unhandled future where the channel is absent; the persist call now swallows channel exceptions.
+- **Verification Result (final code, 2026-12-11 13:29 UTC):**
+  - `flutter analyze --no-pub` → `No issues found!`
+  - `flutter test` → `All tests passed!` 117/117 (10 new in `vocabulary_test.dart`)
+  - `flutter build aar --debug` → exit 0
+  - `./gradlew --offline :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL in 30s`, 94/94 JVM tests (0 failures, 0 skipped), lint `0 errors, 35 warnings`
+  - Not verified: no emulator/device run, so the AnkiDroid ContentProvider contract and the share-sheet fallback are covered by unit tests and code only.
+- **Next Step:** Milestone 5 — performance for long texts and subtitle tracks, edge-case hardening, end-to-end walkthrough.

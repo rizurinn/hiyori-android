@@ -376,4 +376,11 @@ enum HiyoriThemeMode {  system('Ikuti sistem', ThemeMode.system),
 
   final String label;
   final ThemeMode mode;
+
+  /// Maps the persisted `themeMode` string from `LocalStore` back to a mode.
+  static HiyoriThemeMode fromName(String? value) => switch (value) {
+    'light' => HiyoriThemeMode.light,
+    'dark' => HiyoriThemeMode.dark,
+    _ => HiyoriThemeMode.system,
+  };
 }

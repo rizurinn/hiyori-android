@@ -21,6 +21,7 @@ class DictionaryPanel extends StatelessWidget {
     this.onMine,
     this.onClose,
     this.showFurigana = true,
+    this.showPitch = true,
   });
 
   final LookupResult? result;
@@ -30,6 +31,9 @@ class DictionaryPanel extends StatelessWidget {
   final VoidCallback? onMine;
   final VoidCallback? onClose;
   final bool showFurigana;
+
+  /// Settings › pitch accent display: hides the pill and mora diagram.
+  final bool showPitch;
 
   @override
   Widget build(BuildContext context) {
@@ -149,7 +153,7 @@ class DictionaryPanel extends StatelessWidget {
             HiyoriStatusBadge(label: 'lemma ${result.baseForm}', status: HiyoriStatus.ready),
         ],
       ),
-      if (hasPitch) ...<Widget>[
+      if (hasPitch && showPitch) ...<Widget>[
         const SizedBox(height: HiyoriSpace.sm),
         PitchAccentBlock(
           positions: result.pitchAccent,

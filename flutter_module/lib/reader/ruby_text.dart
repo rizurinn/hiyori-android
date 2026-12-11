@@ -34,6 +34,7 @@ class RubyWord extends StatelessWidget {
     this.runs = const <RubyRun>[],
     this.size = 22,
     this.showFurigana = true,
+    this.rubyScale = HiyoriType.furiganaScale,
     this.color,
     this.furiganaColor,
   });
@@ -42,14 +43,20 @@ class RubyWord extends StatelessWidget {
   final List<RubyRun> runs;
   final double size;
   final bool showFurigana;
+
+  /// Furigana size as a fraction of the surface size (Settings › Ruby scale).
+  final double rubyScale;
   final Color? color;
   final Color? furiganaColor;
 
   @override
   Widget build(BuildContext context) {
     final HiyoriPalette palette = HiyoriTokens.of(context).palette;
-    final double furiganaSize = size * HiyoriType.furiganaScale;
-    final double slotHeight = size * HiyoriType.furiganaBoxEm;
+    final double furiganaSize = size * rubyScale;
+    // The slot grows with the chosen ruby scale, never with the toggle, so
+    // furigana can neither clip nor reflow the sentence when switched on.
+    final double slotHeight =
+        size * (rubyScale > HiyoriType.furiganaScale ? rubyScale * 1.15 : HiyoriType.furiganaBoxEm);
     final TextStyle surfaceStyle = TextStyle(
       fontFamily: HiyoriType.family,
       fontFamilyFallback: HiyoriType.japaneseFallbacks,
@@ -111,6 +118,7 @@ class TokenizedCueText extends StatelessWidget {
     this.onTap,
     this.size = 22,
     this.showFurigana = true,
+    this.rubyScale = HiyoriType.furiganaScale,
     this.spacing = 2,
     this.runSpacing = 4,
     this.selectedIndex,
@@ -121,6 +129,7 @@ class TokenizedCueText extends StatelessWidget {
   final ValueChanged<CueToken>? onTap;
   final double size;
   final bool showFurigana;
+  final double rubyScale;
   final double spacing;
   final double runSpacing;
   final int? selectedIndex;
@@ -140,6 +149,7 @@ class TokenizedCueText extends StatelessWidget {
           runs: token.ruby,
           size: size,
           showFurigana: showFurigana,
+          rubyScale: rubyScale,
           color: color,
         );
         return Semantics(

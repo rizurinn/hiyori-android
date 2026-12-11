@@ -8,6 +8,11 @@
     <uses-permission
         android:name="android.permission.ACCESS_NETWORK_STATE"
         tools:node="remove" />
+    <!-- AnkiDroid public API: reading decks/note types and adding notes. -->
+    <uses-permission android:name="com.ichi2.anki.permission.READ_WRITE_DATABASE" />
+    <queries>
+        <package android:name="com.ichi2.anki" />
+    </queries>
 
     <application
         android:allowBackup="true"

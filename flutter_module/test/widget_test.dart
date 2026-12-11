@@ -146,15 +146,17 @@ void main() {
     );
   });
 
-  testWidgets('cards page exposes import and export actions', (tester) async {
+  testWidgets('cards page exposes vocabulary import and export actions', (
+    tester,
+  ) async {
     await tester.pumpWidget(const HiyoriApp());
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Cards'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Import'), findsOneWidget);
-    expect(find.text('Export JSON'), findsOneWidget);
-    expect(find.text('Export CSV'), findsOneWidget);
+    expect(find.text('Impor cadangan'), findsOneWidget);
+    expect(find.text('Cadangan JSON'), findsOneWidget);
+    expect(find.text('CSV'), findsOneWidget);
   });
 }

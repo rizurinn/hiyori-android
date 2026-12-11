@@ -97,6 +97,47 @@ class LocalStore(context: Context) {
         preferences.edit().putString(KEY_CARDS, array.toString()).apply()
     }
 
+    /** Raw legacy cards JSON, used once by the M4 vocabulary migration. */
+    fun rawLegacyCardsJson(): String? = preferences.getString(KEY_CARDS, null)
+
+    fun loadReaderFontScale(): Float =
+        preferences.getFloat(KEY_READER_FONT_SCALE, 1f).coerceIn(0.85f, 1.6f)
+
+    fun saveReaderFontScale(scale: Float) {
+        preferences.edit().putFloat(KEY_READER_FONT_SCALE, scale.coerceIn(0.85f, 1.6f)).apply()
+    }
+
+    fun loadRubyScale(): Float =
+        preferences.getFloat(KEY_RUBY_SCALE, 0.68f).coerceIn(0.5f, 0.9f)
+
+    fun saveRubyScale(scale: Float) {
+        preferences.edit().putFloat(KEY_RUBY_SCALE, scale.coerceIn(0.5f, 0.9f)).apply()
+    }
+
+    fun loadFuriganaVisible(): Boolean = preferences.getBoolean(KEY_FURIGANA_VISIBLE, true)
+
+    fun saveFuriganaVisible(visible: Boolean) {
+        preferences.edit().putBoolean(KEY_FURIGANA_VISIBLE, visible).apply()
+    }
+
+    fun loadPitchVisible(): Boolean = preferences.getBoolean(KEY_PITCH_VISIBLE, true)
+
+    fun savePitchVisible(visible: Boolean) {
+        preferences.edit().putBoolean(KEY_PITCH_VISIBLE, visible).apply()
+    }
+
+    fun loadThemeMode(): String = preferences.getString(KEY_THEME_MODE, "system").orEmpty()
+
+    fun saveThemeMode(mode: String) {
+        preferences.edit().putString(KEY_THEME_MODE, mode).apply()
+    }
+
+    fun loadAnkiMappingJson(): String? = preferences.getString(KEY_ANKI_MAPPING, null)
+
+    fun saveAnkiMappingJson(json: String?) {
+        preferences.edit().putString(KEY_ANKI_MAPPING, json).apply()
+    }
+
     fun loadPlaybackPosition(uri: Uri): Long = preferences.getLong(positionKey(uri), 0L)
 
     fun savePlaybackPosition(uri: Uri, positionMs: Long) {
@@ -169,5 +210,11 @@ class LocalStore(context: Context) {
         const val KEY_SEEK_INTERVAL = "seek_interval_ms"
         const val KEY_CARDS = "mining_cards"
         const val KEY_SOURCES = "media_sources"
+        const val KEY_READER_FONT_SCALE = "reader_font_scale"
+        const val KEY_RUBY_SCALE = "ruby_scale"
+        const val KEY_FURIGANA_VISIBLE = "furigana_visible"
+        const val KEY_PITCH_VISIBLE = "pitch_visible"
+        const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_ANKI_MAPPING = "anki_mapping"
     }
 }
