@@ -9,6 +9,7 @@ import android.view.View
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -46,7 +47,7 @@ class HiyoriPlayerViewFactory(
 private class HiyoriPlayerView(
     context: Context,
     messenger: BinaryMessenger,
-    viewId: Int,
+    private val viewId: Int,
     creationParams: Map<*, *>?,
 ) : PlatformView, MethodChannel.MethodCallHandler {
     private val player = ExoPlayer.Builder(context).build()
@@ -66,6 +67,7 @@ private class HiyoriPlayerView(
     private var textTracksDisabled = false
     private var subtitleScale = DEFAULT_SUBTITLE_SCALE
     private var subtitleBottomPadding = DEFAULT_SUBTITLE_BOTTOM_PADDING
+    private var playbackSpeed = 1f
 
     init {
         channel.setMethodCallHandler(this)
@@ -76,9 +78,45 @@ private class HiyoriPlayerView(
                     selectedTextTrack = findSelectedTextTrack()
                     updateSubtitleViewVisibility()
                 }
+
+                // Flutter's HUD mirrors ExoPlayer instead of guessing: every play/pause, buffering
+                // or ended transition is pushed so the button never shows a stale icon.
+                override fun onIsPlayingChanged(isPlaying: Boolean) = emitPlaybackState()
+
+                override fun onPlaybackStateChanged(playbackState: Int) = emitPlaybackState()
+
+                override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) =
+                    emitPlaybackState()
+
+                override fun onPlayerError(error: PlaybackException) {
+                    emitPlayerEvent(
+                        "playerError",
+                        mapOf(
+                            "code" to error.errorCodeName,
+                            "message" to (error.message ?: "Video tidak dapat diputar."),
+                        ),
+                    )
+                }
             },
         )
         creationParams?.get("uri")?.toString()?.takeIf(String::isNotBlank)?.let { setMedia(it, 0L) }
+    }
+
+    private fun emitPlaybackState() {
+        emitPlayerEvent(
+            "playbackStateChanged",
+            mapOf(
+                "isPlaying" to player.isPlaying,
+                "playbackState" to player.playbackState,
+                "speed" to player.playbackParameters.speed,
+            ),
+        )
+    }
+
+    private fun emitPlayerEvent(event: String, payload: Map<String, Any?>) {
+        playerView.post {
+            channel.invokeMethod(event, mapOf("viewId" to viewId) + payload)
+        }
     }
 
     override fun getView(): View = playerView
@@ -112,8 +150,9 @@ private class HiyoriPlayerView(
                     (player.currentPosition + ((args["deltaMs"] as? Number)?.toLong() ?: 0L))
                         .coerceIn(0L, safeDuration()),
                 )
-                "setSpeed" -> {
+                "setSpeed", "setPlaybackSpeed" -> {
                     val speed = ((args["speed"] as? Number)?.toFloat() ?: 1f).coerceIn(0.25f, 3f)
+                    playbackSpeed = speed
                     player.playbackParameters = PlaybackParameters(speed)
                 }
                 "setVolume" -> player.volume = ((args["volume"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
@@ -217,6 +256,8 @@ private class HiyoriPlayerView(
         updateSubtitleViewVisibility()
         player.setMediaItem(builder.build(), positionMs.coerceAtLeast(0L))
         player.prepare()
+        // The chosen speed survives cue jumps and a new subtitle track.
+        player.playbackParameters = PlaybackParameters(playbackSpeed)
         player.playWhenReady = playWhenReady
     }
 

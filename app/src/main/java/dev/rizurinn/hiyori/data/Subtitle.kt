@@ -18,29 +18,70 @@ data class SubtitleCue(
  * language is supplied only that language is exposed in the interactive transcript.
  */
 object SubtitleParser {
-    private val srtTimePattern = Regex("(\\d{1,3}):(\\d{2}):(\\d{2})[,.](\\d{3})")
-    private val vttTimePattern = Regex("(?:(\\d{1,3}):)?(\\d{2}):(\\d{2})[.](\\d{3})")
-    private val assTimePattern = Regex("(\\d{1,3}):(\\d{2}):(\\d{2})(?:[.](\\d{1,3}))?")
+    // ART turns a PatternSyntaxException raised while a class initializer runs into
+    // ExceptionInInitializerError for the whole file, which killed playback on device whenever an
+    // .ass file was opened. Every pattern is therefore compiled on first use inside runCatching and
+    // falls back to a never-matching pattern, so a hostile pattern can never fail class loading.
+    // Literal braces are always escaped (`\{`, `\}`) instead of relying on lenient brace parsing.
+    private val srtTimePattern by lazy { safeRegex("(\\d{1,3}):(\\d{2}):(\\d{2})[,.](\\d{3})") }
+    private val vttTimePattern by lazy { safeRegex("(?:(\\d{1,3}):)?(\\d{2}):(\\d{2})[.](\\d{3})") }
+    private val assTimePattern by lazy { safeRegex("(\\d{1,3}):(\\d{2}):(\\d{2})(?:[.](\\d{1,3}))?") }
     // Decode entities after removing real subtitle tags so literal escaped text such as
     // &lt;学習&gt; remains visible instead of being mistaken for markup.
-    private val markupPattern = Regex("<(?:(?:/?(?:i|b|u|font|ruby|rt|c)(?:\\s+[^>]*)?)|(?:/?v(?:\\s+[^>]+)?))>", RegexOption.IGNORE_CASE)
-    private val assOverridePattern = Regex("\\{[^}]*}")
+    private val markupPattern by lazy {
+        safeRegex(
+            "<(?:(?:/?(?:i|b|u|font|ruby|rt|c)(?:\\s+[^>]*)?)|(?:/?v(?:\\s+[^>]+)?))>",
+            setOf(RegexOption.IGNORE_CASE),
+        )
+    }
+    // {\i1}, {\pos(100,200)}, {\an8} and nested {\fnArial\{x\}} override blocks. Escaped braces
+    // inside a block are consumed too, so a lone "}" never leaks into the transcript.
+    private val assOverridePattern by lazy { safeRegex("\\{(?:\\\\[{}]|[^}])*\\}") }
+    private val blockSeparator by lazy { safeRegex("\\n{2,}") }
+    private val asciiSeparator by lazy { safeRegex("[^a-z0-9]+") }
+    private val eventsHeaderPattern by lazy {
+        safeRegex("^\\s*\\[Events\\]\\s*$", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+    }
+    private val dialogueHeaderPattern by lazy {
+        safeRegex("^\\s*Dialogue:", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+    }
+
+    private val neverMatch by lazy { "(?!)".toRegex() }
+
+    private fun safeRegex(source: String, options: Set<RegexOption> = emptySet()): Regex =
+        runCatching { Regex(source, options) }.getOrElse { neverMatch }
 
     fun parse(
         input: String,
         fileName: String? = null,
         preferredLanguage: StudyLanguage? = null,
-    ): List<SubtitleCue> = when {
-        fileName.hasExtension("ass", "ssa") || looksLikeAss(input) -> parseAss(input, preferredLanguage)
-        fileName.hasExtension("vtt") || input.trimStart('\uFEFF', ' ', '\r', '\n')
-            .startsWith("WEBVTT", ignoreCase = true) -> parseVtt(input)
-        else -> parseSrt(input)
+    ): List<SubtitleCue> {
+        val format = when {
+            fileName.hasExtension("ass", "ssa") || looksLikeAss(input) -> "ASS/SSA"
+            fileName.hasExtension("vtt") || input.trimStart('\uFEFF', ' ', '\r', '\n')
+                .startsWith("WEBVTT", ignoreCase = true) -> "VTT"
+            else -> "SRT"
+        }
+        return runCatching {
+            when (format) {
+                "ASS/SSA" -> parseAss(input, preferredLanguage)
+                "VTT" -> parseVtt(input)
+                else -> parseSrt(input)
+            }
+        }.getOrElse { error ->
+            // Malformed files still parse to an empty transcript; an internal failure (a broken
+            // pattern or a wildly malformed file) is reported instead of taking down the process.
+            throw IllegalArgumentException(
+                "Subtitle $format tidak dapat dibaca: ${error.message ?: error.javaClass.simpleName}",
+                error,
+            )
+        }
     }
 
     fun parseSrt(input: String): List<SubtitleCue> = normalise(input)
         .trim()
         .takeIf(String::isNotEmpty)
-        ?.split(Regex("\n{2,}"))
+        ?.split(blockSeparator)
         .orEmpty()
         .mapNotNull(::parseSrtBlock)
         .filter(::isValidCue)
@@ -54,7 +95,7 @@ object SubtitleParser {
             .joinToString("\n")
             .trim()
             .takeIf(String::isNotEmpty)
-            ?.split(Regex("\n{2,}"))
+            ?.split(blockSeparator)
             .orEmpty()
 
         return blocks.mapNotNull { block ->
@@ -154,7 +195,7 @@ object SubtitleParser {
 
     internal fun styleLanguage(style: String): StudyLanguage? {
         val raw = style.lowercase(Locale.ROOT)
-        val asciiParts = raw.replace(Regex("[^a-z0-9]+"), "-").trim('-').split('-').filter(String::isNotBlank)
+        val asciiParts = raw.replace(asciiSeparator, "-").trim('-').split('-').filter(String::isNotBlank)
         return when {
             asciiParts.any { it in JAPANESE_STYLE_MARKERS } || JAPANESE_TEXT_MARKERS.any(raw::contains) ->
                 StudyLanguage.JAPANESE
@@ -212,8 +253,8 @@ object SubtitleParser {
 
     private fun isValidCue(cue: SubtitleCue): Boolean = cue.startMs >= 0 && cue.endMs > cue.startMs && cue.text.isNotBlank()
     private fun normalise(input: String): String = input.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
-    private fun looksLikeAss(input: String): Boolean = Regex("(?im)^\\s*\\[Events]\\s*$").containsMatchIn(input) &&
-        Regex("(?im)^\\s*Dialogue:").containsMatchIn(input)
+    private fun looksLikeAss(input: String): Boolean =
+        eventsHeaderPattern.containsMatchIn(input) && dialogueHeaderPattern.containsMatchIn(input)
     private fun String?.hasExtension(vararg extensions: String): Boolean {
         val name = this?.lowercase(Locale.ROOT) ?: return false
         return extensions.any { name.endsWith(".$it") }

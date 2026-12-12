@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'dictionary/dictionary_models.dart';
 import 'dictionary/dictionary_panel.dart';
 import 'library/library_source.dart';
+import 'player/player_hud.dart';
 import 'reader/dictionary_sheet_host.dart';
 import 'reader/pitch_accent.dart';
 import 'reader/ruby_text.dart';
@@ -273,6 +274,19 @@ class PlayerSnapshot {
   final String subtitleMode;
   final List<TextTrackInfo> textTracks;
 
+  PlayerSnapshot copyWith({bool? isPlaying, double? speed, double? volume}) =>
+      PlayerSnapshot(
+        positionMs: positionMs,
+        durationMs: durationMs,
+        isPlaying: isPlaying ?? this.isPlaying,
+        playbackState: playbackState,
+        speed: speed ?? this.speed,
+        volume: volume ?? this.volume,
+        resizeMode: resizeMode,
+        subtitleMode: subtitleMode,
+        textTracks: textTracks,
+      );
+
   factory PlayerSnapshot.fromMap(Map<Object?, Object?>? map) => PlayerSnapshot(
     positionMs: (map?['positionMs'] as num?)?.toInt() ?? 0,
     durationMs: (map?['durationMs'] as num?)?.toInt() ?? 0,
@@ -343,6 +357,7 @@ class AppState extends ChangeNotifier {
   final ValueNotifier<int> activeCueNotifier = ValueNotifier<int>(-1);
   String? errorMessage;
   String? notice;
+  RelinkPrompt? relinkPrompt;
   HiyoriThemeMode themeMode = HiyoriThemeMode.system;
   List<LibrarySource> sources = const <LibrarySource>[];
   String libraryQuery = '';
@@ -428,26 +443,131 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> openSource(LibrarySource source) async {
+    relinkPrompt = null;
     try {
       final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
         'openSource',
         <String, Object?>{'uri': source.uri},
       );
       if (result == null) return;
-      mediaUri = result['uri']?.toString();
-      sourceTitle = result['title']?.toString() ?? source.title;
-      final resumeMs = (result['resumeMs'] as num?)?.toInt() ?? 0;
-      pendingResumeMs = resumeMs;
-      notice = resumeMs > 0
-          ? 'Video dimuat. Resume di ${formatTime(resumeMs)}.'
-          : 'Video dimuat. Tambahkan subtitle SRT/VTT/ASS.';
+      await _applyOpenedSource(result, source);
       destination = Destination.home;
       await refreshSources();
     } on PlatformException catch (error) {
-      errorMessage = error.message ?? 'Gagal membuka video.';
+      if (error.code == sourceUnreadableCode) {
+        relinkPrompt = RelinkPrompt(
+          source: source,
+          kind: RelinkKind.video,
+          message: error.message?.isNotEmpty == true
+              ? error.message!
+              : '"${source.title}" tidak dapat dibaca lagi. Izin file mungkin dicabut atau file dipindahkan.',
+        );
+      } else {
+        errorMessage = error.message ?? 'Gagal membuka video.';
+      }
     }
     notifyListeners();
   }
+
+  /// Applies an `openSource`/`relinkSource` payload and restores the saved subtitle.
+  Future<void> _applyOpenedSource(
+    Map<Object?, Object?> result,
+    LibrarySource source,
+  ) async {
+    mediaUri = result['uri']?.toString();
+    sourceTitle = result['title']?.toString() ?? source.title;
+    final resumeMs = (result['resumeMs'] as num?)?.toInt() ?? 0;
+    pendingResumeMs = resumeMs;
+    final savedSubtitle = result['subtitleUri']?.toString();
+    final subtitleNameFromNative = result['subtitleName']?.toString();
+    final subtitleReadable = result['subtitleReadable'] != false;
+    notice = resumeMs > 0
+        ? 'Video dimuat. Resume di ${formatTime(resumeMs)}.'
+        : 'Video dimuat. Tambahkan subtitle SRT/VTT/ASS.';
+    if (savedSubtitle == null || savedSubtitle.isEmpty) return;
+    if (!subtitleReadable) {
+      relinkPrompt = RelinkPrompt(
+        source: source,
+        kind: RelinkKind.subtitle,
+        message:
+            'Subtitle "${subtitleNameFromNative ?? source.subtitleLabel}" tidak dapat dibaca lagi. Pilih ulang file subtitle untuk item ini.',
+      );
+      return;
+    }
+    try {
+      final payload = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+        'parseSubtitle',
+        <String, Object?>{'uri': savedSubtitle, 'language': language.nativeCode},
+      );
+      if (payload == null) return;
+      _applySubtitlePayload(payload);
+      notice = '${cues.length} baris ${subtitleName ?? 'subtitle'} dimuat.';
+    } on PlatformException {
+      relinkPrompt = RelinkPrompt(
+        source: source,
+        kind: RelinkKind.subtitle,
+        message:
+            'Subtitle "${subtitleNameFromNative ?? source.subtitleLabel}" gagal dimuat ulang. Pilih file subtitle-nya lagi.',
+      );
+    }
+  }
+
+  /// Re-picks the video file behind a library entry whose SAF grant was lost.
+  Future<void> relinkSource(LibrarySource source) async {
+    try {
+      final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+        'relinkSource',
+        <String, Object?>{'uri': source.uri},
+      );
+      if (result == null) return;
+      final updated = LibrarySource(
+        uri: result['uri']?.toString() ?? source.uri,
+        title: result['title']?.toString() ?? source.title,
+        subtitleName: source.subtitleName,
+        positionMs: source.positionMs,
+        durationMs: source.durationMs,
+        progress: source.progress,
+        updatedAtMs: source.updatedAtMs,
+      );
+      relinkPrompt = null;
+      await _applyOpenedSource(result, updated);
+      destination = Destination.home;
+      notice = '${updated.title} terhubung ulang.';
+      await refreshSources();
+    } on PlatformException catch (error) {
+      errorMessage = error.message ?? 'Gagal menghubungkan ulang video.';
+    }
+    notifyListeners();
+  }
+
+  /// Re-picks the subtitle file of a saved entry.
+  Future<void> relinkSubtitle(LibrarySource source) async {
+    relinkPrompt = null;
+    try {
+      final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+        'pickSubtitle',
+        <String, Object?>{'language': language.nativeCode, 'videoUri': source.uri},
+      );
+      if (result == null) {
+        notifyListeners();
+        return;
+      }
+      _applySubtitlePayload(result);
+      notice = '${cues.length} baris ${subtitleName ?? 'subtitle'} dimuat.';
+      await refreshSources();
+    } on PlatformException catch (error) {
+      errorMessage = error.message ?? 'Gagal membuka subtitle.';
+    }
+    notifyListeners();
+  }
+
+  void dismissRelinkPrompt() {
+    if (relinkPrompt == null) return;
+    relinkPrompt = null;
+    notifyListeners();
+  }
+
+  static const String sourceUnreadableCode = 'SOURCE_UNREADABLE';
 
   Future<void> removeSource(LibrarySource source) async {
     try {
@@ -586,6 +706,19 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _applySubtitlePayload(Map<Object?, Object?> result) {
+    subtitleUri = result['uri']?.toString();
+    subtitleName = result['name']?.toString();
+    subtitleMimeType = result['mimeType']?.toString();
+    subtitleLanguage = result['language']?.toString();
+    cues = _mapList(result['cues'])
+        .map(SubtitleCue.fromMap)
+        .where((cue) => cue.text.isNotEmpty)
+        .toList(growable: false);
+    currentCueIndex = cues.isEmpty ? -1 : 0;
+    activeCueNotifier.value = currentCueIndex;
+  }
+
   Future<void> openSubtitle() async {
     try {
       final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
@@ -593,16 +726,7 @@ class AppState extends ChangeNotifier {
         {'language': language.nativeCode},
       );
       if (result == null) return;
-      subtitleUri = result['uri']?.toString();
-      subtitleName = result['name']?.toString();
-      subtitleMimeType = result['mimeType']?.toString();
-      subtitleLanguage = result['language']?.toString();
-      cues = _mapList(result['cues'])
-          .map(SubtitleCue.fromMap)
-          .where((cue) => cue.text.isNotEmpty)
-          .toList(growable: false);
-      currentCueIndex = cues.isEmpty ? -1 : 0;
-      activeCueNotifier.value = currentCueIndex;
+      _applySubtitlePayload(result);
       notice = '${cues.length} baris ${subtitleName ?? 'subtitle'} dimuat.';
     } on PlatformException catch (error) {
       errorMessage = error.message ?? 'Gagal membuka subtitle.';
@@ -1204,9 +1328,40 @@ class AppState extends ChangeNotifier {
 
 class HiyoriPlayerController {
   HiyoriPlayerController(int id)
-    : _channel = MethodChannel('dev.rizurinn.hiyori/player/$id');
+    : _channel = MethodChannel('dev.rizurinn.hiyori/player/$id') {
+    _channel.setMethodCallHandler(_onNativeCall);
+  }
 
   final MethodChannel _channel;
+
+  /// ExoPlayer's own state, pushed by [HiyoriPlayerView] instead of inferred from polling.
+  void Function(bool isPlaying, double speed)? onPlaybackChanged;
+  void Function(String message)? onPlayerError;
+
+  Future<Object?> _onNativeCall(MethodCall call) async {
+    final Object? args = call.arguments;
+    final Map<Object?, Object?> map = args is Map<Object?, Object?>
+        ? args
+        : const <Object?, Object?>{};
+    switch (call.method) {
+      case 'playbackStateChanged':
+        onPlaybackChanged?.call(
+          map['isPlaying'] == true,
+          (map['speed'] as num?)?.toDouble() ?? 1,
+        );
+      case 'playerError':
+        onPlayerError?.call(
+          map['message']?.toString() ?? 'Video tidak dapat diputar.',
+        );
+    }
+    return null;
+  }
+
+  void dispose() {
+    _channel.setMethodCallHandler(null);
+    onPlaybackChanged = null;
+    onPlayerError = null;
+  }
 
   Future<void> setMedia(String uri, int resumeMs) => _channel
       .invokeMethod<void>('setMedia', {'uri': uri, 'resumeMs': resumeMs});
@@ -1230,7 +1385,7 @@ class HiyoriPlayerController {
   Future<void> seekBy(int deltaMs) =>
       _channel.invokeMethod<void>('seekBy', {'deltaMs': deltaMs});
   Future<void> setSpeed(double speed) =>
-      _channel.invokeMethod<void>('setSpeed', {'speed': speed});
+      _channel.invokeMethod<void>('setPlaybackSpeed', {'speed': speed});
   Future<void> setVolume(double volume) =>
       _channel.invokeMethod<void>('setVolume', {'volume': volume});
   Future<String?> cycleResizeMode() =>
@@ -1436,6 +1591,77 @@ class _HiyoriShellState extends State<HiyoriShell> {
   }
 }
 
+class RelinkPromptCard extends StatelessWidget {
+  const RelinkPromptCard({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final RelinkPrompt? prompt = state.relinkPrompt;
+    if (prompt == null) return const SizedBox.shrink();
+    final HiyoriTokens tokens = HiyoriTokens.of(context);
+    final HiyoriPalette palette = tokens.palette;
+    return Container(
+      key: const Key('relink-prompt'),
+      margin: const EdgeInsets.only(bottom: HiyoriSpace.md),
+      padding: const EdgeInsets.all(HiyoriSpace.md),
+      decoration: BoxDecoration(
+        color: palette.warningSoft,
+        borderRadius: HiyoriRadius.cardAll,
+        border: Border.all(color: palette.warningBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(Icons.link_off_rounded, size: 20, color: palette.warning),
+              const SizedBox(width: HiyoriSpace.xs),
+              Expanded(
+                child: Text(
+                  prompt.title,
+                  style: tokens.text.titleSmall?.copyWith(
+                    color: palette.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: HiyoriSpace.xs),
+          Text(
+            prompt.message,
+            style: tokens.text.bodyMedium?.copyWith(
+              color: palette.textSecondary,
+            ),
+          ),
+          const SizedBox(height: HiyoriSpace.sm),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: <Widget>[
+              TextButton(
+                key: const Key('relink-dismiss'),
+                onPressed: state.dismissRelinkPrompt,
+                child: const Text('Tutup'),
+              ),
+              const SizedBox(width: HiyoriSpace.xs),
+              FilledButton.icon(
+                key: const Key('relink-action'),
+                onPressed: () => prompt.isVideo
+                    ? state.relinkSource(prompt.source)
+                    : state.relinkSubtitle(prompt.source),
+                icon: const Icon(Icons.folder_open_rounded, size: 18),
+                label: Text(prompt.actionLabel),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class HomePage extends StatelessWidget {
   const HomePage({super.key, required this.state});
 
@@ -1448,6 +1674,7 @@ class HomePage extends StatelessWidget {
       children: [
         const PageHeader(eyebrow: '日和 · IMMERSION', title: 'Hiyori'),
         const SizedBox(height: 18),
+        RelinkPromptCard(state: state),
         HeroPanel(state: state),
         if (state.lastOpened case final LibrarySource last) ...[
           const SizedBox(height: HiyoriSpace.md),
@@ -1613,9 +1840,11 @@ class _PlayerCardState extends State<PlayerCard> {
   Timer? poller;
   Timer? positionPoller;
   PlayerSnapshot snapshot = const PlayerSnapshot();
+  final ValueNotifier<bool> isPlayingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<double> liveSpeed = ValueNotifier<double>(1);
+  final HudVisibility hud = HudVisibility();
   String? lastUri;
   String? lastSubtitleUri;
-  bool controlsVisible = true;
   bool _subtitleRendererExternal = true;
   bool _controlsLocked = false;
   bool _repeatSeekInFlight = false;
@@ -1636,6 +1865,10 @@ class _PlayerCardState extends State<PlayerCard> {
   void dispose() {
     poller?.cancel();
     positionPoller?.cancel();
+    hud.dispose();
+    controller?.dispose();
+    isPlayingNotifier.dispose();
+    liveSpeed.dispose();
     if (widget.fullscreen) widget.state.fullscreenExitHandler = null;
     widget.state.seekHandler = null;
     if (snapshot.positionMs > 0) {
@@ -1644,9 +1877,36 @@ class _PlayerCardState extends State<PlayerCard> {
     super.dispose();
   }
 
+  /// Restarts the 3 second hold; called by every control interaction.
+  void scheduleHudHide() => hud.interaction();
+
+  bool get isPlaying => isPlayingNotifier.value;
+
+  void toggleHud() => hud.toggle();
+
+  void applyPlaybackState(bool isPlaying, double speed) {
+    isPlayingNotifier.value = isPlaying;
+    hud.setPlaying(isPlaying);
+    liveSpeed.value = speed;
+  }
+
+  Future<void> togglePlayback() async {
+    final next = !isPlayingNotifier.value;
+    isPlayingNotifier.value = next;
+    hud.setPlaying(next);
+    hud.interaction();
+    await controller?.togglePlayPause();
+  }
+
   Future<void> _attachController(int id) async {
     final active = HiyoriPlayerController(id);
     controller = active;
+    active.onPlaybackChanged = applyPlaybackState;
+    active.onPlayerError = (message) {
+      if (!mounted) return;
+      widget.state.showNotice(message);
+      hud.interaction();
+    };
     widget.state.seekHandler = active.seekTo;
     await activeApplyStoredPreferences();
     await active.setSubtitleViewEnabled(false);
@@ -1721,10 +1981,15 @@ class _PlayerCardState extends State<PlayerCard> {
   }
 
   Future<void> _setSpeed(double speed) async {
+    final clamped = speed.clamp(0.25, 3).toDouble();
+    // React first: the chip/button shows the chosen speed even while the channel round trip is
+    // still in flight or when no platform view exists (widget tests, first frame).
+    liveSpeed.value = clamped;
+    setState(() => snapshot = snapshot.copyWith(speed: clamped));
+    if (mounted) scheduleHudHide();
     final active = controller;
-    if (active == null) return;
-    await active.setSpeed(speed);
-    await widget.state.setPlayerPreferences(speed: speed);
+    await active?.setSpeed(clamped);
+    await widget.state.setPlayerPreferences(speed: clamped);
     await _poll();
   }
 
@@ -1811,6 +2076,9 @@ class _PlayerCardState extends State<PlayerCard> {
       final next = await active.getState();
       if (!mounted) return;
       widget.state.positionNotifier.value = next.positionMs;
+      // Cheap: the setter only notifies on an actual change and always refreshes the cue
+      // notifier the transcript rows listen to, so 100 ms ticks never rebuild the card.
+      widget.state.updateCueForPosition(next.positionMs);
     } on Exception {
       // Transient player errors surface through _poll.
     }
@@ -1851,7 +2119,21 @@ class _PlayerCardState extends State<PlayerCard> {
         }
       }
       if (!mounted) return;
-      setState(() => snapshot = next);
+      final previous = snapshot;
+      snapshot = next;
+      applyPlaybackState(next.isPlaying, next.speed);
+      // Only state the HUD actually renders triggers a rebuild; position comes from the
+      // 100 ms notifier, so the card is not rebuilt three times a second for nothing.
+      final needsRebuild =
+          previous.isPlaying != next.isPlaying ||
+          previous.playbackState != next.playbackState ||
+          previous.durationMs != next.durationMs ||
+          previous.speed != next.speed ||
+          previous.volume != next.volume ||
+          previous.resizeMode != next.resizeMode ||
+          previous.subtitleMode != next.subtitleMode ||
+          previous.textTracks.length != next.textTracks.length;
+      if (needsRebuild) setState(() {});
       if (rendererExternal) {
         widget.state.updateCueForPosition(next.positionMs);
       } else {
@@ -1867,10 +2149,8 @@ class _PlayerCardState extends State<PlayerCard> {
 
   Future<void> _handleFullscreenBack() async {
     if (_controlsLocked) {
-      setState(() {
-        _controlsLocked = false;
-        controlsVisible = true;
-      });
+      setState(() => _controlsLocked = false);
+      hud.interaction();
       widget.state.showNotice('Kontrol player dibuka.');
       return;
     }
@@ -1879,10 +2159,12 @@ class _PlayerCardState extends State<PlayerCard> {
 
   void _toggleControlsLock() {
     if (!widget.fullscreen) return;
-    setState(() {
-      _controlsLocked = !_controlsLocked;
-      controlsVisible = !_controlsLocked;
-    });
+    setState(() => _controlsLocked = !_controlsLocked);
+    if (_controlsLocked) {
+      hud.hide();
+    } else {
+      hud.interaction();
+    }
     widget.state.showNotice(
       _controlsLocked
           ? 'Kontrol dikunci. Tekan tombol kunci untuk membuka.'
@@ -2019,36 +2301,6 @@ class _PlayerCardState extends State<PlayerCard> {
       }
     }
     await widget.state.setFullscreenPlayer(!widget.fullscreen);
-  }
-
-  Future<void> _showSpeedSheet() async {
-    final active = controller;
-    if (active == null) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: _inkRaised,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
-                .map(
-                  (speed) => ChoiceChip(
-                    selected: (snapshot.speed - speed).abs() < 0.01,
-                    label: Text('${speed}x'),
-                    onSelected: (_) async {
-                      await _setSpeed(speed);
-                      if (context.mounted) Navigator.pop(context);
-                    },
-                  ),
-                )
-                .toList(),
-          ),
-        ),
-      ),
-    );
   }
 
   Future<void> _showTrackSheet() async {
@@ -2274,12 +2526,11 @@ class _PlayerCardState extends State<PlayerCard> {
 
     final playerSurface = GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: _controlsLocked
-          ? null
-          : () => setState(() => controlsVisible = !controlsVisible),
+      onTap: _controlsLocked ? null : toggleHud,
       onDoubleTapDown: _controlsLocked
           ? null
           : (details) {
+              hud.interaction();
               final width = MediaQuery.sizeOf(context).width;
               activeController?.seekBy(
                 details.localPosition.dx < width / 2
@@ -2308,19 +2559,12 @@ class _PlayerCardState extends State<PlayerCard> {
                 creationParams: {'uri': uri},
                 creationParamsCodec: const StandardMessageCodec(),
               ),
-            if (controlsVisible && uri != null)
+            if (uri != null)
               Positioned.fill(
-                child: IgnorePointer(child: Container(color: Colors.black26)),
-              ),
-            if (controlsVisible && uri != null)
-              Center(
-                child: IconButton.filled(
-                  tooltip: snapshot.isPlaying ? 'Pause' : 'Play',
-                  iconSize: 38,
-                  onPressed: () => activeController?.togglePlayPause(),
-                  icon: Icon(
-                    snapshot.isPlaying ? Icons.pause : Icons.play_arrow,
-                  ),
+                child: PlayerHud(
+                  visibility: hud,
+                  isPlaying: isPlayingNotifier,
+                  onTogglePlay: togglePlayback,
                 ),
               ),
             if (_subtitleRendererExternal && activeCue != null)
@@ -2434,9 +2678,14 @@ class _PlayerCardState extends State<PlayerCard> {
                 icon: const Icon(Icons.skip_previous),
               ),
               IconButton.filledTonal(
-                tooltip: snapshot.isPlaying ? 'Pause' : 'Play',
-                onPressed: activeController?.togglePlayPause,
-                icon: Icon(snapshot.isPlaying ? Icons.pause : Icons.play_arrow),
+                key: const Key('player-play-toggle-row'),
+                tooltip: isPlaying ? 'Jeda' : 'Putar',
+                onPressed: activeController == null ? null : togglePlayback,
+                icon: ValueListenableBuilder<bool>(
+                  valueListenable: isPlayingNotifier,
+                  builder: (context, playing, _) =>
+                      Icon(playing ? Icons.pause : Icons.play_arrow),
+                ),
               ),
               IconButton(
                 tooltip: 'Ulangi subtitle',
@@ -2472,11 +2721,10 @@ class _PlayerCardState extends State<PlayerCard> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                TextButton(
-                  onPressed: activeController == null ? null : _showSpeedSheet,
-                  child: Text(
-                    '${snapshot.speed.toStringAsFixed(snapshot.speed % 1 == 0 ? 0 : 2)}x',
-                  ),
+                PlayerSpeedButton(
+                  speed: liveSpeed,
+                  enabled: activeController != null,
+                  onChanged: _setSpeed,
                 ),
                 IconButton(
                   tooltip: 'Subtitle tracks',
@@ -2893,6 +3141,7 @@ class _LibraryPageState extends State<LibraryPage> {
           ],
         ),
         const SizedBox(height: HiyoriSpace.md),
+        RelinkPromptCard(state: state),
         if (!state.bootstrapped)
           const HiyoriSkeletonList(rows: 3)
         else if (state.sources.isEmpty && state.errorMessage != null)

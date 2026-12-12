@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import java.io.File
 import dev.rizurinn.hiyori.data.BoundedTextReader
 import dev.rizurinn.hiyori.data.CardExport
 import dev.rizurinn.hiyori.data.anki.AnkiDroidApi
@@ -58,6 +59,7 @@ class HiyoriNativeBridge(
     private var externalVideoUri: Uri? = initialVideoUri
     private var pendingSubtitleLanguage: StudyLanguage = store.loadLanguage()
     private var pendingSubtitleVideoUri: String? = null
+    private var pendingRelinkUri: String? = null
 
     init {
         channel.setMethodCallHandler(this)
@@ -67,7 +69,10 @@ class HiyoriNativeBridge(
         try {
             when (call.method) {
                 "bootstrap" -> result.success(bootstrapPayload())
-                "pickVideo" -> launchOpenDocument(PendingAction.VIDEO, arrayOf("video/*"), result)
+                "pickVideo" -> {
+                    pendingRelinkUri = null
+                    launchOpenDocument(PendingAction.VIDEO, arrayOf("video/*"), result)
+                }
                 "pickSubtitle" -> {
                     pendingSubtitleLanguage = call.language()
                     pendingSubtitleVideoUri = call.argument<String>("videoUri")
@@ -243,10 +248,10 @@ class HiyoriNativeBridge(
                     )
                     result.success(null)
                 }
-                "openSource" -> {
-                    val uri = Uri.parse(call.string("uri"))
-                    store.recordSource(uri, store.loadSource(uri.toString())?.title.orEmpty())
-                    result.success(videoPayload(uri))
+                "openSource" -> openSource(Uri.parse(call.string("uri")), result)
+                "relinkSource" -> {
+                    pendingRelinkUri = call.string("uri")
+                    launchOpenDocument(PendingAction.VIDEO, arrayOf("video/*"), result)
                 }
                 "removeSource" -> {
                     store.removeSource(call.string("uri"))
@@ -397,6 +402,7 @@ class HiyoriNativeBridge(
         if (result == null || action == null) return true
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
+            pendingRelinkUri = null
             result.success(null)
             return true
         }
@@ -420,7 +426,13 @@ class HiyoriNativeBridge(
             // A 20 000-cue track must be read and parsed off the UI thread.
             onIo(result) {
                 val payload = subtitlePayload(uri, language)
-                videoUri?.let { store.recordSourceSubtitle(Uri.parse(it), payload["name"] as? String) }
+                videoUri?.let {
+                    store.recordSourceSubtitle(
+                        Uri.parse(it),
+                        payload["name"] as? String,
+                        uri.toString(),
+                    )
+                }
                 payload
             }
             return true
@@ -443,7 +455,14 @@ class HiyoriNativeBridge(
                     persistPermission(uri, data.flags, write = false)
                     val payload = videoPayload(uri)
                     store.recordSource(uri, payload["title"] as? String ?: "")
-                    payload
+                    // A relink replaces the dead entry instead of leaving a second dead row behind.
+                    val replaced = pendingRelinkUri.also { pendingRelinkUri = null }
+                    if (replaced != null && replaced != uri.toString()) {
+                        store.removeSource(replaced)
+                        payload + ("replacedUri" to replaced)
+                    } else {
+                        payload
+                    }
                 }
                 PendingAction.SUBTITLE,
                 PendingAction.IMPORT_CARDS,
@@ -484,11 +503,54 @@ class HiyoriNativeBridge(
         channel.invokeMethod("externalVideo", payload)
     }
 
-    private fun videoPayload(uri: Uri): Map<String, Any?> = mapOf(
-        "uri" to uri.toString(),
-        "title" to (uri.lastPathSegment ?: "Local video").substringAfterLast('/'),
-        "resumeMs" to store.loadPlaybackPosition(uri),
-    )
+    private fun videoPayload(uri: Uri): Map<String, Any?> {
+        val saved = store.loadSource(uri.toString())
+        val subtitleUri = saved?.subtitleUri
+        return mapOf(
+            "uri" to uri.toString(),
+            "title" to (uri.lastPathSegment ?: "Local video").substringAfterLast('/'),
+            "resumeMs" to store.loadPlaybackPosition(uri),
+            "subtitleName" to saved?.subtitleName,
+            "subtitleUri" to subtitleUri,
+            // A saved subtitle whose grant was revoked must not silently disappear from the entry.
+            "subtitleReadable" to (subtitleUri?.let { canRead(Uri.parse(it)) } ?: true),
+        )
+    }
+
+    /**
+     * Reopens a library entry. The persisted SAF grant is checked before playback so a revoked
+     * permission or a moved file becomes an actionable error instead of a black player.
+     */
+    private fun openSource(uri: Uri, result: MethodChannel.Result) {
+        io.execute {
+            val saved = store.loadSource(uri.toString())
+            val readable = canRead(uri)
+            activity.runOnUiThread {
+                if (readable) {
+                    if (saved != null) store.recordSource(uri, saved.title)
+                    result.success(videoPayload(uri))
+                } else {
+                    result.error(
+                        "SOURCE_UNREADABLE",
+                        "File \"${saved?.title ?: uri.lastPathSegment ?: "video"}\" tidak dapat " +
+                            "dibaca lagi: izin akses dicabut atau file dipindah. Pilih ulang file.",
+                        mapOf(
+                            "uri" to uri.toString(),
+                            "title" to saved?.title,
+                            "subtitleUri" to saved?.subtitleUri,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun canRead(uri: Uri): Boolean = runCatching {
+        when (uri.scheme) {
+            null, "file" -> uri.path?.let { File(it).canRead() } ?: false
+            else -> activity.contentResolver.openInputStream(uri)?.use { it.read() } != null
+        }
+    }.getOrDefault(false)
 
     private fun subtitlePayload(
         uri: Uri,

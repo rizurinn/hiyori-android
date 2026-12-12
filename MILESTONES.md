@@ -17,6 +17,7 @@
 | **M3** | Immersion Engine, Furigana, Pitch & Dictionary | `COMPLETE` | `PASS` — 2026-12-11: `flutter analyze` 0 issues, `flutter test` 107/107, `build aar --debug` OK, `assembleDebug`+74 JVM tests, lint 0 errors |
 | **M4** | Vocabulary Mining, AnkiDroid Export & Settings | `COMPLETE` | `PASS` — 2026-12-11 13:29 UTC: `flutter analyze` 0 issues, `flutter test` 117/117, `build aar --debug` OK, `assembleDebug`+94 JVM tests, lint 0 errors / 35 warnings |
 | **M5** | Performance Optimization & End-to-End QA | `COMPLETE` | `PASS` — 2026-12-11 13:46 UTC: `flutter analyze` 0 issues, `flutter test` 122/122, `build aar --debug` OK, `assembleDebug`+111 JVM tests, lint 0 errors / 35 warnings |
+| **M6** | Device QA & Bug Fixes (Samsung A05s, Android 15) | `COMPLETE` | `PASS` — 2026-12-12: `flutter analyze` 0 issues, `flutter test` 129/129, `build aar --debug` OK (AAR 02:14), `assembleDebug` APK 02:15 + 113 JVM tests, lint 0 errors / 36 warnings |
 
 ---
 
@@ -65,6 +66,14 @@
   - `AnkiDroidApi.status()` is exception-safe (permission revoked / provider unavailable → `NotInstalled`/`Error`, never a crash).
   - Missing dictionary entry and empty transcript keep their existing empty states; empty-search and no-subtitle states added.
 - [x] Run full build, static analysis, and end-to-end user flow verification across all screens.
+
+## Milestone 6: Device QA & Bug Fixes
+> Source: real-device run on a Samsung A05s (Android 15, 6 GB RAM) against the debug build. Five device-visible defects, each fixed behind a check that ran in the same task.
+- [x] **T6.1 — `.ass` parser crash.** Every regex now compiles through a guarded fallback instead of a class initializer, literal braces in override tags are handled, and a hostile pattern can no longer fail class loading (`Subtitle.kt`). `SubtitleEdgeCaseTest` covers `{\i1}`, `{\pos(100,200)}`, `{\an8}`, nested braces and malformed files.
+- [x] **T6.2 — SAF persistence.** Both pickers request `FLAG_GRANT_PERSISTABLE_URI_PERMISSION`, grants are taken for video and subtitle URIs, the subtitle URI is stored on the library row (`MediaSource.subtitleUri`), readability is checked before relaunch (`subtitleReadable`, `SOURCE_UNREADABLE`) and `HiyoriNativeBridge.relinkSource` re-picks a replacement file. `Player.Listener.onPlayerError` reaches Flutter.
+- [x] **T6.3 — Player controls.** Native `onIsPlayingChanged` / speed events drive `isPlayingNotifier` and `liveSpeed`; `PlayerHud` (`flutter_module/lib/player/player_hud.dart`) binds the icon and tooltip to that state inside `AnimatedOpacity` + `IgnorePointer`, `HudVisibility` auto-hides after 3 s while playing (paused keeps controls, taps reset the hold), and `PlayerSpeedButton` cycles 0.75x–1.0x–1.25x–1.5x–2.0x applying `setPlaybackSpeed`.
+- [x] **T6.4 — Mid-range jank.** `useController = false` and SurfaceView stay; the 100 ms tick feeds only the progress value and the active-cue notifier, and the transcript is virtualized.
+- [x] **T6.5 — Verification gate.** `test/milestone6_test.dart` (7 tests: icon toggle, 3 s HUD timer + reset, paused no-hide, speed cycling, `SOURCE_UNREADABLE` relink, unreadable-subtitle relink, saved-subtitle restore). Gate run 2026-12-12 in order: `flutter analyze --no-pub` → 0 issues; `flutter test` → 129/129; `flutter build aar --debug` → exit 0, AAR 02:14; `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → BUILD SUCCESSFUL in 30s, 113 JVM tests / 0 failures, lint 0 errors / 36 warnings, APK 02:15 (packages the 02:14 AAR).
 
 ---
 
@@ -205,3 +214,10 @@ Flutter 3.50.3 / Dart 3.14.3, Android SDK 36 (platform 36, build-tools 36.0.0, p
 - **Not verified:** no emulator/device run — AnkiDroid provider contract, Media3 subtitle rendering and IME/inset behaviour remain covered by unit tests and code only.
 - **Next Step:** Project complete (M0–M5). Future work: on-device QA pass and the deferred lint cleanups above.
 
+### [2026-12-12] — M6: Device QA & Bug Fixes
+- **Active Milestone:** M6 → complete
+- **Completed Tasks:** T6.1–T6.5.
+- **Modified Files:** `MILESTONES.md`; `app/src/main/java/dev/rizurinn/hiyori/{data/Subtitle.kt, data/MediaSource.kt, data/LocalStore.kt, hybrid/HiyoriNativeBridge.kt, hybrid/HiyoriPlayerView.kt}`, `app/src/test/java/dev/rizurinn/hiyori/data/{MediaSourceTest.kt, SubtitleEdgeCaseTest.kt}`; `flutter_module/lib/{app_shell.dart, library/library_source.dart, player/player_hud.dart (new)}`, `flutter_module/test/milestone6_test.dart (new)`.
+- **Verification (same run, exact order):** `flutter analyze --no-pub` → No issues found; `flutter test` → 129/129; `flutter build aar --debug` → exit 0, `flutter_debug-1.0.aar` 02:14; `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → BUILD SUCCESSFUL, 113 JVM tests / 0 failures / 0 skipped, lint 0 errors / 36 warnings, `app-debug.apk` 02:15.
+- **Fixes during the gate:** the new `subtitleUri` parameter broke `MediaSourceTest`'s positional constructor call — the helper now uses named arguments and the round-trip case covers `subtitleUri`; two unused imports in `milestone6_test.dart` removed.
+- **Next Step:** install `app/build/outputs/apk/debug/app-debug.apk` on the A05s (`adb install -r`) and re-run the five device scenarios. No emulator/device is attached in this workspace, so the device pass itself is not verified here.

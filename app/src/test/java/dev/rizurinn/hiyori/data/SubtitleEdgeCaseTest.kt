@@ -2,7 +2,9 @@ package dev.rizurinn.hiyori.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.util.regex.PatternSyntaxException
 
 class SubtitleEdgeCaseTest {
     @Test
@@ -59,6 +61,51 @@ class SubtitleEdgeCaseTest {
         val cues = SubtitleParser.parseSrt(source)
 
         assertEquals("\uFFFD\uFFFD語", cues.single().text)
+    }
+
+    @Test
+    fun stripsAssOverrideTagsWithoutFailingClassInitialization() {
+        val source = """
+            [Script Info]
+            ScriptType: v4.00+
+
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,{\i1}日本語{\i0}の{\an8}字幕{\pos(100,200)}です
+            Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,{\fnArial\{x\}}入れ子{\b1}の{\u1}タグ
+        """.trimIndent()
+
+        val cues = SubtitleParser.parse(source, "override-tags.ass")
+
+        assertEquals(2, cues.size)
+        assertEquals("日本語の字幕です", cues[0].text)
+        assertEquals("入れ子のタグ", cues[1].text)
+        assertEquals(1_000L, cues[0].startMs)
+        assertEquals(3_500L, cues[0].endMs)
+    }
+
+    @Test
+    fun assOverrideTagPatternsCompileWithoutPatternSyntaxException() {
+        try {
+            Class.forName("dev.rizurinn.hiyori.data.SubtitleParser", true, javaClass.classLoader)
+            SubtitleParser.parse(ASS_WITH_DRAWING_TAG, "drawing.ass")
+        } catch (error: ExceptionInInitializerError) {
+            fail("SubtitleParser initializer threw: ${error.cause}")
+        } catch (error: PatternSyntaxException) {
+            fail("Subtitle pattern failed to compile: ${error.message}")
+        }
+    }
+
+    private companion object {
+        val ASS_WITH_DRAWING_TAG = """
+            [Script Info]
+            ScriptType: v4.00+
+
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\p1}m 0 0 l 100 0{\p0}
+            Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\an8}{\bord2}{\c&HFFFFFF&}縁取り
+        """.trimIndent()
     }
 
     @Test

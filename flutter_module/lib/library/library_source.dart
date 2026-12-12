@@ -19,6 +19,31 @@ extension LibraryFilterLabel on LibraryFilter {
   };
 }
 
+/// What a saved entry needs before it can play again.
+enum RelinkKind { video, subtitle }
+
+/// Prompt shown when a saved media or subtitle grant is gone.
+class RelinkPrompt {
+  const RelinkPrompt({
+    required this.source,
+    required this.kind,
+    required this.message,
+  });
+
+  final LibrarySource source;
+  final RelinkKind kind;
+  final String message;
+
+  String get title => kind == RelinkKind.video
+      ? 'Video tidak dapat dibaca'
+      : 'Subtitle tidak dapat dibaca';
+
+  String get actionLabel =>
+      kind == RelinkKind.video ? 'Relink video' : 'Pilih subtitle';
+
+  bool get isVideo => kind == RelinkKind.video;
+}
+
 class LibrarySource {
   const LibrarySource({
     required this.uri,

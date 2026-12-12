@@ -8,6 +8,7 @@ data class MediaSource(
     val uri: String,
     val title: String,
     val subtitleName: String? = null,
+    val subtitleUri: String? = null,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val updatedAt: Long = 0L,
@@ -25,6 +26,7 @@ data class MediaSource(
         "uri" to uri,
         "title" to title,
         "subtitleName" to subtitleName,
+        "subtitleUri" to subtitleUri,
         "positionMs" to positionMs,
         "durationMs" to durationMs,
         "progress" to progress.toDouble(),
@@ -36,6 +38,7 @@ data class MediaSource(
         .put("uri", uri)
         .put("title", title)
         .put("subtitleName", subtitleName ?: JSONObject.NULL)
+        .put("subtitleUri", subtitleUri ?: JSONObject.NULL)
         .put("positionMs", positionMs)
         .put("durationMs", durationMs)
         .put("updatedAt", updatedAt)
@@ -66,6 +69,7 @@ object MediaSourceStore {
                 title = item.optString("title").takeIf { it.isNotBlank() }
                     ?: uri.substringAfterLast('/'),
                 subtitleName = item.optString("subtitleName").takeIf { it.isNotBlank() },
+                subtitleUri = item.optString("subtitleUri").takeIf { it.isNotBlank() },
                 positionMs = item.optLong("positionMs").coerceAtLeast(0L),
                 durationMs = item.optLong("durationMs").coerceAtLeast(0L),
                 updatedAt = item.optLong("updatedAt").coerceAtLeast(0L),
@@ -98,10 +102,15 @@ object MediaSourceStore {
         uri: String,
         subtitleName: String?,
         now: Long,
+        subtitleUri: String? = null,
     ): List<MediaSource> {
         val existing = sources.firstOrNull { it.uri == uri } ?: return sources
-        if (existing.subtitleName == subtitleName) return sources
-        val updated = existing.copy(subtitleName = subtitleName, updatedAt = now)
+        if (existing.subtitleName == subtitleName && existing.subtitleUri == subtitleUri) return sources
+        val updated = existing.copy(
+            subtitleName = subtitleName,
+            subtitleUri = subtitleUri,
+            updatedAt = now,
+        )
         return normalize(listOf(updated) + sources.filterNot { it.uri == uri })
     }
 

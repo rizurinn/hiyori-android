@@ -11,10 +11,19 @@ class MediaSourceTest {
         uri: String,
         title: String = uri.substringAfterLast('/'),
         subtitleName: String? = null,
+        subtitleUri: String? = null,
         positionMs: Long = 0L,
         durationMs: Long = 0L,
         updatedAt: Long = 0L,
-    ) = MediaSource(uri, title, subtitleName, positionMs, durationMs, updatedAt)
+    ) = MediaSource(
+        uri = uri,
+        title = title,
+        subtitleName = subtitleName,
+        subtitleUri = subtitleUri,
+        positionMs = positionMs,
+        durationMs = durationMs,
+        updatedAt = updatedAt,
+    )
 
     @Test
     fun `encode and decode round trip keeps every field`() {
@@ -23,6 +32,7 @@ class MediaSourceTest {
                 uri = "content://media/episode-01.mp4",
                 title = "Episode 01",
                 subtitleName = "episode-01.ass",
+                subtitleUri = "content://media/episode-01.ass",
                 positionMs = 90_000L,
                 durationMs = 1_440_000L,
                 updatedAt = 1_000L,

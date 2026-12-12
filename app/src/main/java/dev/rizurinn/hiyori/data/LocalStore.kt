@@ -158,6 +158,7 @@ class LocalStore(context: Context) {
                     uri = uri.toString(),
                     title = title.ifBlank { existing?.title ?: uri.lastPathSegment.orEmpty() },
                     subtitleName = subtitleName ?: existing?.subtitleName,
+                    subtitleUri = existing?.subtitleUri,
                     positionMs = loadPlaybackPosition(uri),
                     durationMs = existing?.durationMs ?: 0L,
                     updatedAt = System.currentTimeMillis(),
@@ -178,13 +179,14 @@ class LocalStore(context: Context) {
         )
     }
 
-    fun recordSourceSubtitle(uri: Uri, subtitleName: String?) {
+    fun recordSourceSubtitle(uri: Uri, subtitleName: String?, subtitleUri: String? = null) {
         saveSources(
             MediaSourceStore.attachSubtitle(
                 loadSources(),
                 uri.toString(),
                 subtitleName,
                 System.currentTimeMillis(),
+                subtitleUri,
             ),
         )
     }
