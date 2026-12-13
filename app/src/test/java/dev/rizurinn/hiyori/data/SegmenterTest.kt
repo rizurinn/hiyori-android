@@ -1,5 +1,7 @@
 package dev.rizurinn.hiyori.data
 
+import dev.rizurinn.hiyori.data.dictionary.DictionaryArtifact
+import dev.rizurinn.hiyori.data.dictionary.DictionaryInstaller
 import dev.rizurinn.hiyori.data.dictionary.LexiconLoader
 import dev.rizurinn.hiyori.data.lexicon.InMemoryLexicon
 import dev.rizurinn.hiyori.data.lexicon.LexiconTerm
@@ -113,5 +115,28 @@ class SegmenterTest {
         file.writeBytes(ByteArray(64) { 0x7f })
         assertNull(LexiconLoader.open(file))
         assertFalse("a corrupt lexicon must not be reused", file.exists())
+    }
+
+    @Test
+    fun `a build without the packaged dictionary stays usable`() {
+        val directory = Files.createTempDirectory("hiyori-dictionary").toFile()
+        val database = File(directory, DictionaryArtifact.DATABASE.fileName)
+        val lexiconFile = File(directory, DictionaryArtifact.LEXICON.fileName)
+
+        assertFalse(
+            "an absent database must not report itself installed",
+            DictionaryInstaller.isInstalled(database, DictionaryArtifact.DATABASE.minBytes),
+        )
+        database.writeBytes(ByteArray(1024))
+        assertFalse(
+            "a half-written database must not report itself installed",
+            DictionaryInstaller.isInstalled(database, DictionaryArtifact.DATABASE.minBytes),
+        )
+        assertNull(LexiconLoader.open(lexiconFile))
+
+        val text = "字幕はまだタップできる"
+        val tokens = LexiconLoader.builtIn().tokenize(text)
+        assertEquals(text, tokens.joinToString("") { it.surface })
+        assertEquals(text.length, tokens.last().endOffset)
     }
 }
