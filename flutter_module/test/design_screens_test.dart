@@ -127,19 +127,17 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 500));
 
-        await capture(tester, 'home-$mode-${size.key}');
+        await capture(tester, 'library-$mode-${size.key}');
 
-        // Library is the second destination and carries the densest card list.
+        // Cards is the second destination and carries the densest card list.
         await tester.tap(find.byType(NavigationDestination).at(1));
         await tester.pumpAndSettle();
-        expect(find.byType(LibraryPage), findsOneWidget);
-        expect(find.byType(HomePage), findsNothing);
-        expect(find.text('Media tersimpan'), findsOneWidget);
-        await capture(tester, 'library-$mode-${size.key}');
+        expect(find.byType(CardsPage), findsOneWidget);
+        await capture(tester, 'cards-$mode-${size.key}');
 
         // Settings holds the theme control and the densest card stack. The
         // shell rebuilds via its own setState on nav taps, so tap the bar.
-        await tester.tap(find.byType(NavigationDestination).at(3));
+        await tester.tap(find.byType(NavigationDestination).at(2));
         await tester.pumpAndSettle();
         expect(find.byType(SettingsPage), findsOneWidget);
         await capture(tester, 'settings-$mode-${size.key}');

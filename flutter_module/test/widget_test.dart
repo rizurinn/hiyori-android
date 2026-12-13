@@ -73,9 +73,8 @@ void main() {
     await tester.pumpWidget(const HiyoriApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('Hiyori'), findsOneWidget);
-    expect(find.text('Home'), findsOneWidget);
-    expect(find.text('Library'), findsOneWidget);
+    expect(find.text('HIYORI'), findsOneWidget);
+    expect(find.text('Library'), findsWidgets);
     expect(find.text('Cards'), findsOneWidget);
     expect(find.text('Settings'), findsOneWidget);
     expect(find.text('Open video'), findsOneWidget);
@@ -85,6 +84,16 @@ void main() {
     await tester.pumpWidget(const HiyoriApp());
     await tester.pumpAndSettle();
 
+    // The study-language control sits at the foot of Settings after the v2.0
+    // navigation slimming, so it has to be scrolled into view first.
+    await tester.tap(find.byType(NavigationDestination).at(2));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('中文 · Mandarin'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('中文 · Mandarin'));
     await tester.pump();
 

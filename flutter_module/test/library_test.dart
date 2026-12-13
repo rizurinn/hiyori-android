@@ -323,7 +323,7 @@ void main() {
 
       expect(state.mediaUri, 'content://media/episode-01.mp4');
       expect(state.pendingResumeMs, 250000);
-      expect(state.destination, Destination.home);
+      expect(state.destination, Destination.library);
     });
 
     testWidgets('removing an item asks first, then drops it', (
@@ -445,7 +445,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final Rect header = tester.getRect(find.text('Hiyori'));
+      final Rect header = tester.getRect(find.text('HIYORI'));
       expect(header.top, greaterThanOrEqualTo(44));
 
       final Rect navigation = tester.getRect(find.byType(NavigationBar));

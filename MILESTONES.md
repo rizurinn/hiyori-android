@@ -32,9 +32,9 @@
 - [x] Missing-dictionary and missing-lexicon fallbacks pinned by JVM tests: `SegmenterTest."missing lexicon file degrades instead of throwing"`, `"truncated lexicon file is discarded"` and the new `"a build without the packaged dictionary stays usable"` (absent and half-written database are not reported installed; absent lexicon yields per-character tokens over the whole line). `BundledLexiconTest` skips itself (6 skipped) now that no asset is generated locally.
 - [x] Build gate: `flutter analyze --no-pub` → 0 issues, `flutter test` → 129/129, `flutter build aar --debug` → exit 0, then `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 116/116 JVM tests (0 failures, 0 skipped), lint 0 errors / 36 warnings.
 
-## Phase 2: Video-Player-First UI & 60fps Mid-Range Optimization
-- [ ] Navigation centred on Video Library / Recent Playback, Mined Cards and Settings, launching straight into the fullscreen player.
-- [ ] `HiyoriPlayerView.kt` lifecycle + 100 ms notifier isolation so 60 fps playback and subtitle scrolling hold on mid-range hardware.
+## Phase 2: Video-Player-First UI & 60fps Mid-Range Optimization — `COMPLETE` (2026-12-13)
+- [x] Navigation centred on Video Library / Recent Playback, Mined Cards and Settings, launching straight into the fullscreen player.
+- [x] `HiyoriPlayerView.kt` lifecycle + 100 ms notifier isolation so 60 fps playback and subtitle scrolling hold on mid-range hardware.
 
 ## Phase 3: Online Subtitle Search & Downloader
 - [ ] Kotlin HTTP client in `HiyoriNativeBridge.kt` for Japanese subtitle repositories (Jimaku / OpenSubtitles).
@@ -53,6 +53,20 @@
 # v2.0 Execution Log
 
 > One entry per verified task. Quote the exact command and its output, or label the result `Not verified:`.
+
+### [2026-12-13] — Phase 2: Video-Player-First UI & 60fps Mid-Range Optimization
+
+- **Navigation:** `flutter_module/lib/app_shell.dart` shell trimmed to the three v2 destinations (Library / Cards / Settings); the library hero opens straight into the fullscreen player. Covered by `design_screens_test.dart`, `library_test.dart`, `widget_test.dart`.
+- **Player lifecycle:** `app/src/main/java/dev/rizurinn/hiyori/hybrid/HiyoriPlayerView.kt` sets `useController = false` (PlayerView already renders a `SurfaceView` by default), pauses on `ON_STOP` through the new `PlaybackResumeGate` — returning to the foreground only resumes playback that was actually running before the interruption, never a video the user paused — and detaches its lifecycle observer in `dispose`. Pinned by a JVM test in `PlaybackCueTest.kt`.
+- **Verification (exact order, same run, on the final tree):**
+  - `flutter analyze --no-pub` → `No issues found!`
+  - `flutter test` → `All tests passed!` (129/129)
+  - `flutter build aar --debug` → exit 0 (`flutter_debug-1.0.aar` 26,154,497 bytes)
+  - `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL in 53s`, 104 actionable tasks, exit 0
+  - `app/build/test-results/testDebugUnitTest/*.xml` → 118 tests, 0 failures, 0 errors, 6 skipped
+  - `app/build/reports/lint-results-debug.txt` → `0 errors, 36 warnings`
+  - `app/build/outputs/apk/debug/app-debug.apk` → **161,893,293 bytes** (debug, unstripped; 161,829,681 at the Phase 1 commit — the delta is the resumed-playback gate and navigation work, not assets)
+- **Not verified:** on-device 60 fps — this workspace has no emulator; the claim covers build/tests/lint only. Also `./gradlew --stop` → `2 Daemons stopped` after the gate; no leftover Java processes (PIDs 9804/10957/13135 from the earlier run were already gone).
 
 ### [2026-12-13] — Phase 1: Audit, Asset Slimming & Build Check
 

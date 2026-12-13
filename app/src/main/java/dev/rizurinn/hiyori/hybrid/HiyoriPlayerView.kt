@@ -1,6 +1,7 @@
 package dev.rizurinn.hiyori.hybrid
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -19,6 +20,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -50,10 +54,14 @@ private class HiyoriPlayerView(
     private val viewId: Int,
     creationParams: Map<*, *>?,
 ) : PlatformView, MethodChannel.MethodCallHandler {
+    private val hostContext = context
     private val player = ExoPlayer.Builder(context).build()
     private val playerView = PlayerView(context).apply {
         player = this@HiyoriPlayerView.player
         useController = false
+        // PlayerView's default surface is SURFACE_TYPE_SURFACE_VIEW; it is private API to set it
+        // from code, so the decoder keeps writing straight to a Surface instead of compositing
+        // through the view hierarchy the way a TextureView would.
         subtitleView?.visibility = View.VISIBLE
         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -68,10 +76,25 @@ private class HiyoriPlayerView(
     private var subtitleScale = DEFAULT_SUBTITLE_SCALE
     private var subtitleBottomPadding = DEFAULT_SUBTITLE_BOTTOM_PADDING
     private var playbackSpeed = 1f
+    private val resumeGate = PlaybackResumeGate()
+
+    private val lifecycleObserver = LifecycleEventObserver { _, event ->
+        when (event) {
+            Lifecycle.Event.ON_STOP -> {
+                resumeGate.onStop(player.isPlaying)
+                if (player.isPlaying) player.playWhenReady = false
+            }
+            Lifecycle.Event.ON_START -> if (resumeGate.onStart()) {
+                player.playWhenReady = true
+            }
+            else -> Unit
+        }
+    }
 
     init {
         channel.setMethodCallHandler(this)
         applySubtitleStyle()
+        hostLifecycle()?.addObserver(lifecycleObserver)
         player.addListener(
             object : Player.Listener {
                 override fun onTracksChanged(tracks: Tracks) {
@@ -390,9 +413,20 @@ private class HiyoriPlayerView(
 
     override fun dispose() {
         channel.setMethodCallHandler(null)
+        hostLifecycle()?.removeObserver(lifecycleObserver)
         playerView.keepScreenOn = false
         playerView.player = null
         player.release()
+    }
+
+    /** The activity behind this platform view, reached through any context wrappers. */
+    private fun hostLifecycle(): Lifecycle? {
+        var current: Context? = hostContext
+        while (current is ContextWrapper) {
+            if (current is LifecycleOwner) return current.lifecycle
+            current = current.baseContext
+        }
+        return (current as? LifecycleOwner)?.lifecycle
     }
 
     private data class SubtitleSource(

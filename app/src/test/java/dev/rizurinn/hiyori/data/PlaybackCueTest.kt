@@ -1,6 +1,9 @@
 package dev.rizurinn.hiyori.data
 
+import dev.rizurinn.hiyori.hybrid.PlaybackResumeGate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackCueTest {
@@ -37,5 +40,16 @@ class PlaybackCueTest {
     @Test
     fun emptyInputReturnsMinusOne() {
         assertEquals(-1, findActiveCueIndex(emptyList(), 1_000L))
+    }
+
+    @Test
+    fun leavingTheAppResumesOnlyPlaybackThatWasRunning() {
+        val gate = PlaybackResumeGate()
+        gate.onStop(isPlaying = true)
+        assertTrue(gate.onStart())
+        assertFalse("the resume is consumed once", gate.onStart())
+
+        gate.onStop(isPlaying = false)
+        assertFalse("a video the user paused stays paused", gate.onStart())
     }
 }

@@ -52,7 +52,7 @@ enum StudyLanguage {
       );
 }
 
-enum Destination { home, library, cards, settings }
+enum Destination { library, cards, settings }
 
 @immutable
 class SubtitleCue {
@@ -326,7 +326,7 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  Destination destination = Destination.home;
+  Destination destination = Destination.library;
   StudyLanguage language = StudyLanguage.japanese;
   List<SubtitleCue> cues = const <SubtitleCue>[];
   List<MiningCard> cards = const [];
@@ -451,7 +451,8 @@ class AppState extends ChangeNotifier {
       );
       if (result == null) return;
       await _applyOpenedSource(result, source);
-      destination = Destination.home;
+      destination = Destination.library;
+      await setFullscreenPlayer(true);
       await refreshSources();
     } on PlatformException catch (error) {
       if (error.code == sourceUnreadableCode) {
@@ -531,7 +532,8 @@ class AppState extends ChangeNotifier {
       );
       relinkPrompt = null;
       await _applyOpenedSource(result, updated);
-      destination = Destination.home;
+      destination = Destination.library;
+      await setFullscreenPlayer(true);
       notice = '${updated.title} terhubung ulang.';
       await refreshSources();
     } on PlatformException catch (error) {
@@ -630,9 +632,14 @@ class AppState extends ChangeNotifier {
     if (fullscreenPlayer == enabled) return;
     fullscreenPlayer = enabled;
     notifyListeners();
-    await hiyoriSystemChannel.invokeMethod<void>('setFullscreen', {
-      'enabled': enabled,
-    });
+    try {
+      await hiyoriSystemChannel.invokeMethod<void>('setFullscreen', {
+        'enabled': enabled,
+      });
+    } on Exception {
+      // Immersive mode is cosmetic: a host without the channel (widget tests,
+      // older activity) must never block playback.
+    }
   }
 
   SubtitleCue? get currentCue =>
@@ -699,7 +706,8 @@ class AppState extends ChangeNotifier {
       notice = resumeMs > 0
           ? 'Video dimuat. Resume di ${formatTime(resumeMs)}.'
           : 'Video dimuat. Tambahkan subtitle SRT/VTT/ASS.';
-      destination = Destination.home;
+      destination = Destination.library;
+      await setFullscreenPlayer(true);
     } on PlatformException catch (error) {
       errorMessage = error.message ?? 'Gagal membuka video.';
     }
@@ -1506,7 +1514,6 @@ class _HiyoriShellState extends State<HiyoriShell> {
     }
 
     final body = switch (widget.state.destination) {
-      Destination.home => HomePage(state: widget.state),
       Destination.library => LibraryPage(state: widget.state),
       Destination.cards => CardsPage(state: widget.state),
       Destination.settings => SettingsPage(state: widget.state),
@@ -1565,11 +1572,6 @@ class _HiyoriShellState extends State<HiyoriShell> {
           () => widget.state.destination = Destination.values[index],
         ),
         destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home),
-            label: 'Home',
-          ),
           NavigationDestination(
             icon: Icon(Icons.video_library_outlined),
             selectedIcon: Icon(Icons.video_library),
@@ -1662,134 +1664,30 @@ class RelinkPromptCard extends StatelessWidget {
   }
 }
 
-class HomePage extends StatelessWidget {
-  const HomePage({super.key, required this.state});
+/// Primary entry points of the library: open a local video, or attach a
+/// subtitle track to the active one.
+class LibraryActions extends StatelessWidget {
+  const LibraryActions({super.key, required this.state});
 
   final AppState state;
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+    return Wrap(
+      spacing: HiyoriSpace.sm,
+      runSpacing: HiyoriSpace.sm,
       children: [
-        const PageHeader(eyebrow: '日和 · IMMERSION', title: 'Hiyori'),
-        const SizedBox(height: 18),
-        RelinkPromptCard(state: state),
-        HeroPanel(state: state),
-        if (state.lastOpened case final LibrarySource last) ...[
-          const SizedBox(height: HiyoriSpace.md),
-          SectionCard(
-            title: 'Lanjutkan',
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.play_circle_outline_rounded, size: 28),
-              title: Text(
-                last.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text(
-                last.durationMs > 0
-                    ? '${formatTime(last.positionMs)} / ${formatTime(last.durationMs)} · ${last.subtitleLabel}'
-                    : last.subtitleLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: FilledButton.tonal(
-                onPressed: () => state.openSource(last),
-                child: const Text('Lanjut'),
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 18),
-        LanguageSelector(state: state),
-        const SizedBox(height: 18),
-        PlayerCard(state: state),
-        const SizedBox(height: 18),
-        CueTools(state: state),
-      ],
-    );
-  }
-}
-
-class HeroPanel extends StatelessWidget {
-  const HeroPanel({super.key, required this.state});
-
-  final AppState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final HiyoriTokens tokens = HiyoriTokens.of(context);
-    final HiyoriPalette palette = tokens.palette;
-    final bool isDark = palette.brightness == Brightness.dark;
-    return AnimatedContainer(
-      duration: HiyoriMotion.respect(context, HiyoriMotion.layout),
-      curve: HiyoriMotion.enter,
-      padding: const EdgeInsets.all(HiyoriSpace.lg),
-      decoration: BoxDecoration(
-        borderRadius: HiyoriRadius.sheetTop,
-        border: Border.all(color: palette.border),
-        boxShadow: palette.shellShadow,
-        gradient: LinearGradient(
-          colors: isDark
-              ? <Color>[
-                  palette.surfaceOverlay,
-                  Color.alphaBlend(
-                    palette.accent.withValues(alpha: 0.16),
-                    palette.surfaceOverlay,
-                  ),
-                  Color.alphaBlend(
-                    palette.accentWarm.withValues(alpha: 0.12),
-                    palette.surfaceOverlay,
-                  ),
-                ]
-              : <Color>[palette.surface, palette.accentSoft],
+        FilledButton.icon(
+          onPressed: state.openVideo,
+          icon: const Icon(Icons.folder_open, size: 18),
+          label: const Text('Open video'),
         ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Android immersion player',
-            style: (tokens.text.labelLarge ?? const TextStyle()).copyWith(
-              color: isDark ? palette.textOnAccent : palette.accent,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: HiyoriSpace.xs),
-          Text(
-            'Tonton, cari kata, lalu mining tanpa meninggalkan video.',
-            style: tokens.text.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: HiyoriSpace.xs),
-          Text(
-            'Buka video lokal, muat subtitle, tap kata Jepang atau Mandarin, lalu simpan kartu tanpa keluar dari player.',
-            style: tokens.text.bodyMedium?.copyWith(
-              color: palette.textSecondary,
-            ),
-          ),
-          const SizedBox(height: HiyoriSpace.md),
-          Wrap(
-            spacing: HiyoriSpace.sm,
-            runSpacing: HiyoriSpace.sm,
-            children: [
-              FilledButton.icon(
-                onPressed: state.openVideo,
-                icon: const Icon(Icons.folder_open, size: 18),
-                label: const Text('Open video'),
-              ),
-              FilledButton.tonalIcon(
-                onPressed: state.openSubtitle,
-                icon: const Icon(Icons.subtitles, size: 18),
-                label: const Text('Load SRT/VTT/ASS'),
-              ),
-            ],
-          ),
-        ],
-      ),
+        FilledButton.tonalIcon(
+          onPressed: state.openSubtitle,
+          icon: const Icon(Icons.subtitles, size: 18),
+          label: const Text('Load SRT/VTT/ASS'),
+        ),
+      ],
     );
   }
 }
@@ -2379,6 +2277,28 @@ class _PlayerCardState extends State<PlayerCard> {
     );
   }
 
+  /// The transcript lives in a sheet rather than under the video so the
+  /// fullscreen player stays distraction-free.
+  Future<void> _showTranscriptSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _inkRaised,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            child: CueTools(state: widget.state),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _showPlayerSettingsSheet() async {
     final active = controller;
     if (active == null) return;
@@ -2401,6 +2321,16 @@ class _PlayerCardState extends State<PlayerCard> {
                 const Text(
                   'Player settings',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.subtitles_outlined),
+                  title: const Text('Transcript & offset'),
+                  subtitle: const Text('Semua baris subtitle, lompat dan geser waktu'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    _showTranscriptSheet();
+                  },
                 ),
                 const SizedBox(height: 16),
                 Row(
@@ -3092,7 +3022,9 @@ class _LibraryPageState extends State<LibraryPage> {
     return ListView(
       padding: const EdgeInsets.all(HiyoriSpace.lg),
       children: <Widget>[
-        const PageHeader(eyebrow: 'Library', title: 'Media tersimpan'),
+        const PageHeader(eyebrow: 'Hiyori', title: 'Media tersimpan'),
+        const SizedBox(height: HiyoriSpace.md),
+        LibraryActions(state: state),
         const SizedBox(height: HiyoriSpace.md),
         TextField(
           controller: _search,
@@ -4208,6 +4140,8 @@ class SettingsPage extends StatelessWidget {
             style: const TextStyle(color: _muted),
           ),
         ),
+        const SizedBox(height: 12),
+        LanguageSelector(state: state),
         const SizedBox(height: 12),
         const SectionCard(
           title: 'Local-first alpha',
