@@ -5,16 +5,26 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
- * Exercises the memory-mapped lexicon reader against the real bundled asset, so a
+ * Exercises the memory-mapped lexicon reader against the real generated asset, so a
  * format regression between the asset generator and the Kotlin reader fails here
  * instead of on a device.
+ *
+ * v2.0 no longer ships the 21 MB lexicon in the APK: it is a downloadable release artifact,
+ * so this suite runs only where `tools/build_dictionary_assets.py` has produced the file.
  */
 class BundledLexiconTest {
 
     private val asset = File("src/main/assets/dictionary/jmdict-eng.lexicon")
+
+    @Before
+    fun requireGeneratedAsset() {
+        assumeTrue("lexicon asset not generated at ${asset.absolutePath}", asset.isFile)
+    }
 
     private fun lexicon(): MappedLexicon = MappedLexicon.open(asset)
 

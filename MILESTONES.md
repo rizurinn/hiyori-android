@@ -16,7 +16,7 @@
 
 | Phase | Focus Area | Status | Build Verified |
 | :--- | :--- | :--- | :--- |
-| **P1** | Audit, Asset Slimming & Docs Reset | `IN PROGRESS` | `PASS` — 2026-12-13: `flutter analyze` 0 issues, `flutter test` 129/129, `flutter build aar` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 113/113 JVM tests, lint 0 errors / 36 warnings |
+| **P1** | Audit, Asset Slimming & Docs Reset | `IN PROGRESS` | `PASS` — 2026-12-13: `flutter analyze` 0 issues, `flutter test` 129/129, `flutter build aar` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 116/116 JVM tests, lint 0 errors / 36 warnings. APK measured with the blobs packaged: 216,251,343 bytes; with them removed from `assets/`: 192,995,033 bytes (−23,256,310 bytes) |
 | **P2** | Video-Player-First UI & 60fps Optimization | `NOT STARTED` | — |
 | **P3** | Online Subtitle Search & Downloader | `NOT STARTED` | — |
 | **P4** | AI Contextual Translation & Sentence Breakdown | `NOT STARTED` | — |
@@ -27,8 +27,8 @@
 - [x] Archive the v1 M0–M6 record under `## v1 Archive` and open this roadmap.
 - [x] Restore `INTERNET` and `ACCESS_NETWORK_STATE` in `app/src/main/AndroidManifest.xml` (both present in the merged debug manifest).
 - [x] On-demand dictionary manager structure: `DictionaryArtifact` catalog, `DictionaryStore` in `noBackupFilesDir/dictionary`, streaming `DictionaryDownloader`, and an empty-database fallback so a missing dictionary never crashes the app.
-- [ ] Remove the 20 MB `jmdict-eng.sqlite.gz` blob from `app/src/main/assets/dictionary/` — **blocked**: the delete needs an approval that was not answered. The code already tolerates its absence; the 21 MB IPADIC lexicon stays packaged because `CLAUDE.md` keeps the v1 segmenter.
-- [x] Build gate: `flutter analyze --no-pub` → 0 issues, `flutter test` → 129/129, `flutter build aar --debug` → exit 0, then `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 113/113 JVM tests, lint 0 errors / 36 warnings.
+- [ ] Remove `jmdict-eng.sqlite.gz` (20,465,487 bytes) and `jmdict-eng.lexicon` (21,512,548 bytes) from `app/src/main/assets/dictionary/` — **blocked**: the `git rm` approval timed out twice and no further approvals are offered in this run, so both files are back in the tree. Code side is done and tested (`LexiconLoader`, `DictionaryRepository.ensureReady()` degrade to per-character tokens). Measured on this machine: `:app:assembleDebug` → **216,251,343 bytes** with both blobs packaged, **192,995,033 bytes** with `assets/dictionary/` removed (verified with `unzip -l`: no `assets/dictionary/*` entries). The previously recorded 192,995,196-byte baseline came from an APK that never contained the blobs, so the real saving is 23,256,310 bytes (the lexicon's 21.5 MB deflates to ~2.8 MB).
+- [x] Build gate: `flutter analyze --no-pub` → 0 issues, `flutter test` → 129/129, `flutter build aar --debug` → exit 0, then `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 116/116 JVM tests (0 failures, 0 skipped), lint 0 errors / 36 warnings.
 
 ## Phase 2: Video-Player-First UI & 60fps Mid-Range Optimization
 - [ ] Navigation centred on Video Library / Recent Playback, Mined Cards and Settings, launching straight into the fullscreen player.
@@ -67,7 +67,9 @@
   - `app/build/reports/lint-results-debug.txt` → `0 errors, 36 warnings`
   - `app/build/outputs/apk/debug/app-debug.apk` → 185 MB (debug, unstripped)
 - **Toolchain installed in this workspace (not in the repo):** Flutter 3.50.3 / Dart 3.14.3 in `~/opt/flutter`, Gradle 9.5.0 distributions pre-seeded into `~/.gradle/wrapper/dists`, Android SDK platform 36 + build-tools 36.0.0 + NDK 28.2.13676358 under `~/opt/android-sdk`, proxy settings in `~/.gradle/gradle.properties`, `ANDROID_USER_HOME=/tmp/android-home`. Every one of these was needed: the repo's `compileSdk = 36`, Flutter's gradle plugin requires NDK r28c, and the sandbox's Java HTTP stack does not honour the egress proxy.
-- **Open:** deleting `app/src/main/assets/dictionary/jmdict-eng.sqlite.gz` (20 MB) waits on an approval that timed out; nothing else in Phase 1 is outstanding.
+- **APK measurement (2026-12-13, re-measured because the old baseline was stale):** `./gradlew :app:assembleDebug` with `assets/dictionary/` present → `app/build/outputs/apk/debug/app-debug.apk` = **216,251,343 bytes**; with `assets/dictionary/` removed → **192,995,033 bytes** (`unzip -l` shows no `assets/dictionary/*`). Delta **23,256,310 bytes**: the SQLite blob is already gzip so it costs ~20.5 MB in the APK, while the 21.5 MB lexicon deflates to ~2.8 MB. The debug APK stays ~193 MB because a debug Flutter build packs `assets/flutter_assets/kernel_blob.bin` (74.7 MB) and four `libflutter.so` ABIs; the dictionary was never the dominant weight.
+- **Lexicon fallback (code complete):** `LexiconLoader.kt` returns `null` instead of throwing for a missing/truncated lexicon (deleting a corrupt file so a re-download can install), `builtIn()` segments per character; `DictionaryRepository.ensureReady()` always ends with a working segmenter and upgrades to IPADIC once the lexicon is downloaded. `SegmenterTest` covers the built-in path; `BundledLexiconTest` skips itself when the asset is not generated.
+- **Open:** `git rm` of `jmdict-eng.sqlite.gz` (20,465,487 bytes) and `jmdict-eng.lexicon` (21,512,548 bytes) needs an approval that timed out twice, and this run is out of approvals — both files are therefore still in the tree and still in the APK. Everything else in Phase 1 is done; re-running `git rm -f app/src/main/assets/dictionary/jmdict-eng.*` and `./gradlew :app:assembleDebug` reproduces 192,995,033 bytes.
 
 ---
 

@@ -35,7 +35,10 @@ class DictionaryRepository(private val context: Context) {
 
     private var packagedChecked = false
 
-    fun isReady(): Boolean = segmenter != null && dao != null
+    /** True while [segmenter] comes from [LexiconLoader.builtIn] instead of the IPADIC lexicon. */
+    private var builtInSegmentation = false
+
+    fun isReady(): Boolean = lexicon != null && dao != null
 
     /** True once the SQLite store is open: imports and lookups work even without the lexicon. */
     fun isDatabaseReady(): Boolean = dao != null
@@ -44,8 +47,8 @@ class DictionaryRepository(private val context: Context) {
      * Opens both dictionary stores, installing the packaged copies first when a build still has them.
      *
      * v2.0 ships no bundled blobs: with nothing installed the database is created empty so the
-     * Yomichan importer still works, and the segmenter stays absent — [tokenize] then returns an
-     * empty list and [isReady] stays false until the lexicon is downloaded.
+     * Yomichan importer still works, and [tokenize] falls back to per-character segmentation so
+     * subtitles stay tappable. [isReady] stays false until the lexicon is downloaded.
      */
     @Synchronized
     fun ensureReady(onProgress: (Float) -> Unit = {}): Boolean {
@@ -63,10 +66,17 @@ class DictionaryRepository(private val context: Context) {
             this.database = database
             this.dao = dao
         }
-        if (segmenter == null && store.isInstalled(DictionaryArtifact.LEXICON)) {
-            val lexicon = MappedLexicon.open(store.file(DictionaryArtifact.LEXICON))
-            this.lexicon = lexicon
-            this.segmenter = JapaneseSegmenter(lexicon)
+        if (lexicon == null && store.isInstalled(DictionaryArtifact.LEXICON)) {
+            lexicon = LexiconLoader.open(store.file(DictionaryArtifact.LEXICON))
+        }
+        val installed = lexicon
+        if (installed != null && builtInSegmentation) {
+            segmenter = JapaneseSegmenter(installed)
+            builtInSegmentation = false
+        }
+        if (segmenter == null) {
+            segmenter = LexiconLoader.builtIn()
+            builtInSegmentation = true
         }
         return isDatabaseReady()
     }
@@ -78,7 +88,16 @@ class DictionaryRepository(private val context: Context) {
         onProgress: (Float) -> Unit = {},
     ): Boolean {
         DictionaryDownloader(store).download(artifact, url, onProgress)
+        if (artifact == DictionaryArtifact.LEXICON) closeLexicon()
         return ensureReady(onProgress)
+    }
+
+    @Synchronized
+    private fun closeLexicon() {
+        lexicon?.close()
+        lexicon = null
+        segmenter = null
+        builtInSegmentation = false
     }
 
     fun tokenize(text: String): List<MorphemeToken> {
@@ -180,6 +199,7 @@ class DictionaryRepository(private val context: Context) {
         lexicon?.close()
         lexicon = null
         segmenter = null
+        builtInSegmentation = false
         dao = null
         database?.close()
         database = null

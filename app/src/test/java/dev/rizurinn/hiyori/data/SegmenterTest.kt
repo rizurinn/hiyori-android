@@ -1,8 +1,13 @@
 package dev.rizurinn.hiyori.data
 
+import dev.rizurinn.hiyori.data.dictionary.LexiconLoader
 import dev.rizurinn.hiyori.data.lexicon.InMemoryLexicon
 import dev.rizurinn.hiyori.data.lexicon.LexiconTerm
+import java.io.File
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -80,5 +85,33 @@ class SegmenterTest {
         segmenter.tokenize("日本語を勉強します")
         segmenter.tokenize("日本語を勉強します")
         assertEquals(1, segmenter.cacheSize())
+    }
+
+    @Test
+    fun `built-in segmentation keeps every character tappable without a lexicon`() {
+        val text = "昨日、東京で食べました。"
+        val tokens = LexiconLoader.builtIn().tokenize(text)
+        assertEquals(text, tokens.joinToString("") { it.surface })
+        assertEquals("昨", tokens.first().surface)
+        var cursor = 0
+        tokens.forEach { token ->
+            assertEquals(cursor, token.startOffset)
+            cursor = token.endOffset
+        }
+        assertEquals(text.length, tokens.last().endOffset)
+    }
+
+    @Test
+    fun `missing lexicon file degrades instead of throwing`() {
+        val file = File(Files.createTempDirectory("hiyori-lexicon").toFile(), "jmdict.lexicon")
+        assertNull(LexiconLoader.open(file))
+    }
+
+    @Test
+    fun `truncated lexicon file is discarded`() {
+        val file = File(Files.createTempDirectory("hiyori-lexicon").toFile(), "jmdict.lexicon")
+        file.writeBytes(ByteArray(64) { 0x7f })
+        assertNull(LexiconLoader.open(file))
+        assertFalse("a corrupt lexicon must not be reused", file.exists())
     }
 }
