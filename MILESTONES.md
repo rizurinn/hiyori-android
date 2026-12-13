@@ -17,8 +17,8 @@
 | Phase | Focus Area | Status | Build Verified |
 | :--- | :--- | :--- | :--- |
 | **P1** | Audit, Asset Slimming & Docs Reset | `COMPLETE` | `PASS` — 2026-12-13: `flutter analyze` 0 issues, `flutter test` 129/129, `flutter build aar --debug` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 117 JVM tests (0 failures, 6 skipped), lint 0 errors / 36 warnings. `app-debug.apk` **216,251,343 → 161,829,681 bytes** (−54,421,662) |
-| **P2** | Video-Player-First UI & 60fps Optimization | `NOT STARTED` | — |
-| **P3** | Online Subtitle Search & Downloader | `NOT STARTED` | — |
+| **P2** | Video-Player-First UI & 60fps Optimization | `COMPLETE` | `PASS` — 2026-12-13: gate quoted in the log entry below; `app-debug.apk` 161,893,293 bytes |
+| **P3** | Online Subtitle Search & Downloader | `COMPLETE` | `PASS` — 2026-12-13: `flutter analyze` 0 issues, `flutter test` 136/136, `flutter build aar --debug` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 133 JVM tests (0 failures, 6 skipped), lint 0 errors / 36 warnings. `app-debug.apk` 186,546,889 bytes |
 | **P4** | AI Contextual Translation & Sentence Breakdown | `NOT STARTED` | — |
 | **P5** | Rich AnkiDroid Mining (Frame + Audio) & Final QA | `NOT STARTED` | — |
 
@@ -36,9 +36,14 @@
 - [x] Navigation centred on Video Library / Recent Playback, Mined Cards and Settings, launching straight into the fullscreen player.
 - [x] `HiyoriPlayerView.kt` lifecycle + 100 ms notifier isolation so 60 fps playback and subtitle scrolling hold on mid-range hardware.
 
-## Phase 3: Online Subtitle Search & Downloader
-- [ ] Kotlin HTTP client in `HiyoriNativeBridge.kt` for Japanese subtitle repositories (Jimaku / OpenSubtitles).
-- [ ] Subtitles stored in `filesDir/subtitles/`, auto-linked to the library video, with a Subtitle Search sheet from player and library cards.
+## Phase 3: Online Subtitle Search & Downloader — `COMPLETE` (2026-12-13)
+- [x] Dependency-free Kotlin HTTP client (`SubtitleWebClient.kt`, wired through `HiyoriNativeBridge.kt`): Jimaku REST search + file lists (BYOK key from Settings), Kitsunekko directory search, 20 MB download cap, zip extraction, mapped error codes (`SUBTITLE_OFFLINE/TIMEOUT/HTTP/AUTH/BAD_RESPONSE/TOO_LARGE`).
+- [x] Search falls through Jimaku → Kitsunekko automatically (Jimaku HTTP error, empty result or malformed JSON all fall through; `SubtitleWebException` only when both come up empty).
+- [x] Downloads stream into `filesDir/subtitles/` with collision-safe names, are parsed and auto-linked to the library entry (`recordSourceSubtitle`) and load into the live player session.
+- [x] `SubtitleSearchSheet` in Flutter, openable from the library cards and the player settings sheet: search field, source/format/language badges, loading/empty/offline-error states, one-tap attach, Kitsunekko directory expansion via `onLoadFiles`.
+- [x] JVM loopback tests (`SubtitleWebClientTest.kt`, `com.sun.net.httpserver.HttpServer`): Jimaku search + file fetch with `Authorization` header, fallthrough on HTTP error / empty / malformed JSON, both-fail exception, malformed HTML, skip malformed entries, timeout code, download + 20 MB cap (declared and streamed), zip extraction of subtitle-only entries, unique file names.
+- [x] Flutter widget tests (`subtitle_search_sheet_test.dart`, 7 tests): idle copy, field + button submission, loading spinner, empty next step, offline-error state with native code, badge rendering + one-tap attach, directory expansion.
+- [x] Fixes found by the new tests: Kitsunekko link names now prefer the anchor text and URL-decode the href slug (percent-encoded titles like `Spy%20x%20Family` never matched queries before); `invokeListMethod` type argument and a dangling `navigatorKey` reference in `app_shell.dart` fixed.
 
 ## Phase 4: AI Contextual Translation & Sentence Breakdown
 - [ ] BYOK AI service layer (Gemini `generateContent`, OpenAI-compatible `/v1/chat/completions`) configured from Settings.
@@ -52,7 +57,21 @@
 
 # v2.0 Execution Log
 
-> One entry per verified task. Quote the exact command and its output, or label the result `Not verified:`.
+> One entry per verified task. Quote the exact command and its result, or label the result `Not verified:`.
+
+### [2026-12-13] — Phase 3: Online Subtitle Search & Downloader
+
+- **Client:** `SubtitleWebClient.kt` — dependency-free `HttpURLConnection`, 10 s connect / 20 s read timeouts, `Hiyori/2.0 (subtitle search)` User-Agent, Jimaku REST (`/api/entries/search` → `/api/entries/{id}/files`, `Authorization: Bearer` when a key is set) and Kitsunekko HTML directory search, 20 MB download cap, in-app zip extraction, errors mapped to stable wire codes.
+- **Bridge:** `HiyoriNativeBridge.openSubtitleSearch` returns hits; `kitsunekkoFiles` expands a directory; `downloadSubtitle` saves into `filesDir/subtitles/`, parses the cue format, links to the library entry via `recordSourceSubtitle` and loads it into the live player. `setJimakuApiKey` persists the BYOK key (`LocalStore`).
+- **UI:** `flutter_module/lib/subtitles/subtitle_search_sheet.dart` + shell wiring from library cards and the player settings sheet.
+- **Verification (exact order, same run, on the final tree):**
+  - `flutter analyze --no-pub` → `No issues found! (ran in 3.3s)`
+  - `flutter test` → `All tests passed!` (136/136, includes 7 new sheet tests)
+  - `flutter build aar --debug` → exit 0
+  - `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL in 54s`, 104 actionable tasks
+  - test-results XML → `133 tests / 0 failures / 0 errors / 6 skipped` (15 new `SubtitleWebClientTest` loopback tests)
+  - `app-debug.apk` → **186,546,889 bytes**
+- **Not verified:** live searches against the real Jimaku/Kitsunekko hosts — the sandbox network allowlist blocks them and no emulator exists; verification covers the loopback HTTP server and widget tests only.
 
 ### [2026-12-13] — Phase 2: Video-Player-First UI & 60fps Mid-Range Optimization
 

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'dictionary/dictionary_models.dart';
 import 'dictionary/dictionary_panel.dart';
+import 'subtitles/subtitle_search_sheet.dart';
 import 'library/library_source.dart';
 import 'player/player_hud.dart';
 import 'reader/dictionary_sheet_host.dart';
@@ -306,6 +307,10 @@ class AppState extends ChangeNotifier {
   AppState() {
     hiyoriChannel.setMethodCallHandler(_onNativeCall);
   }
+
+  /// Navigator access for sheet opening from the state layer (no widget
+  /// context available there).
+  final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
   /// Native events: dictionary import progress and external media hand-offs.
   Future<Object?> _onNativeCall(MethodCall call) async {
@@ -1196,6 +1201,144 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// ---- Online subtitle search (Phase 3) ----
+
+  SubtitleSearchPhase subtitleSearchPhase = SubtitleSearchPhase.idle;
+  List<SubtitleHit> subtitleResults = const <SubtitleHit>[];
+  String subtitleSearchQuery = '';
+  String? subtitleSearchError;
+  String? downloadingSubtitleUrl;
+  String? expandedKitsunekkoUrl;
+  List<SubtitleHit> expandedKitsunekkoFiles = const <SubtitleHit>[];
+  bool expandedKitsunekkoLoading = false;
+
+  Future<void> searchSubtitles(String rawQuery) async {
+    final String query = rawQuery.trim();
+    if (query.isEmpty) return;
+    subtitleSearchQuery = query;
+    subtitleSearchPhase = SubtitleSearchPhase.loading;
+    subtitleSearchError = null;
+    expandedKitsunekkoUrl = null;
+    expandedKitsunekkoFiles = const <SubtitleHit>[];
+    notifyListeners();
+    try {
+      final result = await hiyoriChannel.invokeListMethod<Object?>(
+        'openSubtitleSearch',
+        {'query': query},
+      );
+      subtitleResults = (result ?? const <Object?>[])
+          .whereType<Map<Object?, Object?>>()
+          .map(SubtitleHit.fromMap)
+          .toList(growable: false);
+      subtitleSearchPhase = subtitleResults.isEmpty
+          ? SubtitleSearchPhase.empty
+          : SubtitleSearchPhase.results;
+    } on PlatformException catch (error) {
+      subtitleSearchPhase = SubtitleSearchPhase.error;
+      subtitleSearchError = error.message ?? 'Pencarian subtitle gagal.';
+    }
+    notifyListeners();
+  }
+
+  /// Lists the subtitle files inside a Kitsunekko title directory.
+  Future<void> loadKitsunekkoFiles(SubtitleHit hit) async {
+    if (expandedKitsunekkoLoading) return;
+    if (expandedKitsunekkoUrl == hit.url) {
+      expandedKitsunekkoUrl = null;
+      expandedKitsunekkoFiles = const <SubtitleHit>[];
+      notifyListeners();
+      return;
+    }
+    expandedKitsunekkoUrl = hit.url;
+    expandedKitsunekkoLoading = true;
+    expandedKitsunekkoFiles = const <SubtitleHit>[];
+    notifyListeners();
+    try {
+      final result = await hiyoriChannel.invokeListMethod<Object?>(
+        'kitsunekkoFiles',
+        hit.toMap(),
+      );
+      expandedKitsunekkoFiles = (result ?? const <Object?>[])
+          .whereType<Map<Object?, Object?>>()
+          .map(SubtitleHit.fromMap)
+          .toList(growable: false);
+    } on PlatformException catch (error) {
+      subtitleSearchError = error.message ?? 'Gagal membuka direktori.';
+      expandedKitsunekkoUrl = null;
+    } finally {
+      expandedKitsunekkoLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Downloads [hit], saves it under filesDir/subtitles, links it to
+  /// [linkTo] in the library, and loads it into the active player session.
+  Future<bool> downloadSubtitle(SubtitleHit hit, {LibrarySource? linkTo}) async {
+    if (downloadingSubtitleUrl != null) return false;
+    downloadingSubtitleUrl = hit.url;
+    subtitleSearchError = null;
+    notifyListeners();
+    try {
+      final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+        'downloadSubtitle',
+        {
+          ...hit.toMap(),
+          if (linkTo != null) 'videoUri': linkTo.uri,
+        },
+      );
+      if (result == null) return false;
+      if (linkTo == null || linkTo.uri == mediaUri) {
+        _applySubtitlePayload(result);
+      }
+      notice = 'Subtitle terlampir: ${result['name']?.toString() ?? hit.fileName}';
+      await refreshSources();
+      return true;
+    } on PlatformException catch (error) {
+      subtitleSearchError = error.message ?? 'Gagal mengunduh subtitle.';
+      return false;
+    } finally {
+      downloadingSubtitleUrl = null;
+      notifyListeners();
+    }
+  }
+
+  /// Opens the online search sheet for [forSource] (or the active video).
+  Future<void> showSubtitleSearchSheet({LibrarySource? forSource}) async {
+    final BuildContext? context = navigatorKey.currentContext;
+    if (context == null) return;
+    if (forSource != null && forSource.uri != mediaUri) {
+      await openSource(forSource);
+    }
+    if (!context.mounted) return;
+    subtitleSearchError = null;
+    if (subtitleSearchQuery.isEmpty) {
+      subtitleSearchQuery = forSource?.title ?? sourceTitle;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (BuildContext sheetContext) => AnimatedBuilder(
+        animation: this,
+        builder: (BuildContext context, _) => SubtitleSearchPanel(
+          phase: subtitleSearchPhase,
+          results: subtitleResults,
+          query: subtitleSearchQuery,
+          error: subtitleSearchError,
+          downloadingUrl: downloadingSubtitleUrl,
+          expandedUrl: expandedKitsunekkoUrl,
+          expandedFiles: expandedKitsunekkoFiles,
+          expandedLoading: expandedKitsunekkoLoading,
+          videoTitle: forSource?.title ?? sourceTitle,
+          onSearch: searchSubtitles,
+          onDownload: (SubtitleHit hit) => downloadSubtitle(hit, linkTo: forSource),
+          onLoadFiles: loadKitsunekkoFiles,
+          onClose: () => Navigator.of(sheetContext).pop(),
+        ),
+      ),
+    );
+  }
+
   void seekToCue(SubtitleCue cue) {
     currentCueIndex = cues.indexOf(cue);
     seekHandler?.call((cue.startMs + subtitleOffsetMs).clamp(0, 1 << 53));
@@ -1462,6 +1605,7 @@ class _HiyoriAppState extends State<HiyoriApp> {
       builder: (context, _) => MaterialApp(
         title: 'Hiyori',
         debugShowCheckedModeBanner: false,
+        navigatorKey: state.navigatorKey,
         theme: HiyoriTheme.light(),
         darkTheme: HiyoriTheme.dark(),
         themeMode: state.themeMode.mode,
@@ -2332,6 +2476,17 @@ class _PlayerCardState extends State<PlayerCard> {
                     _showTranscriptSheet();
                   },
                 ),
+                ListTile(
+                  key: const Key('player-subtitle-search'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.travel_explore_rounded),
+                  title: const Text('Cari subtitle online'),
+                  subtitle: const Text('Jimaku & Kitsunekko, lampirkan satu ketukan'),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    widget.state.showSubtitleSearchSheet();
+                  },
+                ),
                 const SizedBox(height: 16),
                 Row(
                   children: [
@@ -3117,6 +3272,8 @@ class _LibraryPageState extends State<LibraryPage> {
                 now: now,
                 onOpen: () => state.openSource(source),
                 onRemove: () => _confirmRemove(source),
+                onSubtitleSearch: () =>
+                    state.showSubtitleSearchSheet(forSource: source),
               ),
             ),
         const SizedBox(height: HiyoriSpace.sm),
@@ -3135,16 +3292,12 @@ class _LibraryPageState extends State<LibraryPage> {
                 runSpacing: HiyoriSpace.xs,
                 children: [
                   FilledButton.tonal(
+                    onPressed: state.showSubtitleSearchSheet,
+                    child: const Text('Cari & unduh di aplikasi'),
+                  ),
+                  OutlinedButton(
                     onPressed: () => state.openSubtitleSearch('nekomoe'),
                     child: const Text('Nekomoe JPSC'),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => state.openSubtitleSearch('jimaku'),
-                    child: const Text('Jimaku'),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => state.openSubtitleSearch('kitsunekko'),
-                    child: const Text('Kitsunekko'),
                   ),
                 ],
               ),
@@ -3250,12 +3403,14 @@ class _LibraryItemCard extends StatelessWidget {
     required this.now,
     required this.onOpen,
     required this.onRemove,
+    required this.onSubtitleSearch,
   });
 
   final LibrarySource source;
   final DateTime now;
   final VoidCallback onOpen;
   final VoidCallback onRemove;
+  final VoidCallback onSubtitleSearch;
 
   HiyoriStatus get _status {
     if (source.isCompleted) return HiyoriStatus.ready;
@@ -3371,6 +3526,12 @@ class _LibraryItemCard extends StatelessWidget {
                             fontSize: 11.5,
                             color: palette.textMuted,
                           ),
+                        ),
+                        IconButton(
+                          tooltip: 'Cari subtitle online',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.travel_explore_rounded, size: 18),
+                          onPressed: onSubtitleSearch,
                         ),
                         IconButton(
                           tooltip: 'Hapus dari library',

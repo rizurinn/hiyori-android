@@ -25,7 +25,10 @@ import dev.rizurinn.hiyori.data.PartOfSpeech
 import dev.rizurinn.hiyori.data.RubyRunPayload
 import dev.rizurinn.hiyori.data.StudyLanguage
 import dev.rizurinn.hiyori.data.SubtitleCue
+import dev.rizurinn.hiyori.data.SubtitleHit
 import dev.rizurinn.hiyori.data.SubtitleParser
+import dev.rizurinn.hiyori.data.SubtitleWebClient
+import dev.rizurinn.hiyori.data.SubtitleWebException
 import dev.rizurinn.hiyori.data.WordToken
 import dev.rizurinn.hiyori.data.dictionary.DictionaryHit
 import dev.rizurinn.hiyori.data.dictionary.DictionaryInfo
@@ -94,8 +97,20 @@ class HiyoriNativeBridge(
                 "parseSubtitle" -> result.success(
                     subtitlePayload(Uri.parse(call.string("uri")), call.language()),
                 )
-                "openSubtitleSearch" -> {
-                    openSubtitleSearch(call.string("source"), call.string("query"))
+                "openSubtitleSearch" -> onIo(result) {
+                    subtitleWebClient().search(call.string("query")).map(SubtitleHit::toPayload)
+                }
+                "kitsunekkoFiles" -> onIo(result) {
+                    subtitleWebClient()
+                        .kitsunekkoFiles(SubtitleHit.fromMap(call.argumentsMap()))
+                        .map(SubtitleHit::toPayload)
+                }
+                "downloadSubtitle" -> onIo(result) { downloadSubtitle(call) }
+                "subtitleSearchUrl" -> result.success(
+                    subtitleSearchUrl(call.string("source"), call.string("query")),
+                )
+                "setJimakuApiKey" -> {
+                    store.saveJimakuApiKey(call.string("apiKey").trim().ifBlank { null })
                     result.success(null)
                 }
                 "importCards" -> launchOpenDocument(
@@ -280,7 +295,10 @@ class HiyoriNativeBridge(
                     .onSuccess(result::success)
                     .onFailure { error ->
                         result.error(
-                            "HIYORI_DICTIONARY",
+                            when (error) {
+                                is SubtitleWebException -> error.code
+                                else -> "HIYORI_DICTIONARY"
+                            },
                             error.message ?: error.javaClass.simpleName,
                             null,
                         )
@@ -571,16 +589,46 @@ class HiyoriNativeBridge(
         )
     }
 
-    private fun openSubtitleSearch(source: String, rawQuery: String) {
-        val query = rawQuery.substringBeforeLast('.').trim().ifBlank { "anime japanese subtitle" }
-        val encoded = Uri.encode(query)
-        val url = when (source.lowercase()) {
-            "jimaku" -> "https://jimaku.cc/?query=$encoded"
+    /** Fresh client per call so a just-saved Jimaku key takes effect immediately. */
+    private fun subtitleWebClient(): SubtitleWebClient =
+        SubtitleWebClient(jimakuApiKey = store.loadJimakuApiKey())
+
+    /** Browser fallback for sources without a usable REST or directory API. */
+    private fun subtitleSearchUrl(source: String, rawQuery: String): String {
+        val query = rawQuery.substringBeforeLast('.').trim()
+        val encoded = query.takeIf { it.isNotEmpty() }?.let(Uri::encode)
+        return when (source.lowercase()) {
+            "jimaku" -> "https://jimaku.cc/" + (encoded?.let { "?query=$it" } ?: "")
             "kitsunekko" -> "https://kitsunekko.net/dirlist.php?dir=subtitles%2Fjapanese%2F"
-            else -> "https://github.com/orgs/Nekomoekissaten-SUB/projects/1?query=$encoded"
+            else -> "https://github.com/orgs/Nekomoekissaten-SUB/projects/1" +
+                (encoded?.let { "?query=$it" } ?: "")
         }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        activity.startActivity(intent)
+    }
+
+    /** Downloads an online subtitle, parses it, links it to the library entry. */
+    private fun downloadSubtitle(call: MethodCall): Map<String, Any?> {
+        val hit = SubtitleHit.fromMap(call.argumentsMap())
+        require(hit.url.startsWith("http")) { "Pilih berkas subtitle yang ingin diunduh." }
+        val directory = File(activity.applicationContext.filesDir, SUBTITLES_DIR)
+        val downloaded = subtitleWebClient().download(hit, directory)
+        val files = if (downloaded.file.extension.lowercase() == "zip") {
+            subtitleWebClient().extractSubtitles(downloaded.file, directory)
+        } else {
+            listOf(downloaded.file)
+        }
+        val file = files.first()
+        val uri = Uri.fromFile(file)
+        val payload = try {
+            subtitlePayload(uri, call.language())
+        } catch (error: Throwable) {
+            files.forEach { runCatching { it.delete() } }
+            throw error
+        }
+        val videoUri = call.string("videoUri")
+        if (videoUri.isNotBlank()) {
+            store.recordSourceSubtitle(Uri.parse(videoUri), file.name, uri.toString())
+        }
+        return payload + mapOf("linked" to videoUri.isNotBlank())
     }
 
     private fun queryDisplayName(uri: Uri): String? = activity.contentResolver.query(
@@ -851,6 +899,7 @@ class HiyoriNativeBridge(
 
     private companion object {
         const val CHANNEL = "dev.rizurinn.hiyori/app"
+        const val SUBTITLES_DIR = "subtitles"
         const val REQUEST_DOCUMENT = 7012
         const val MAX_SUBTITLE_CHARS = 5_000_000
         const val MAX_CARD_FILE_CHARS = 10_000_000

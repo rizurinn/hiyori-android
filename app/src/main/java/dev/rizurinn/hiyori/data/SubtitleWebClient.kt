@@ -1,0 +1,351 @@
+package dev.rizurinn.hiyori.data
+
+import org.json.JSONArray
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.UnknownHostException
+import java.net.URLEncoder
+
+/** One downloadable subtitle file found online (`.ass`, `.srt`, `.vtt`, or an archive). */
+data class SubtitleHit(
+    val source: String,
+    val entryName: String,
+    val fileName: String,
+    val url: String,
+    val isArchive: Boolean,
+    val language: String,
+) {
+    val isJapanese: Boolean get() = language.startsWith("ja")
+
+    fun toPayload(): Map<String, Any?> = mapOf(
+        "source" to source,
+        "entryName" to entryName,
+        "fileName" to fileName,
+        "url" to url,
+        "isArchive" to isArchive,
+        "language" to language,
+    )
+
+    companion object {
+        fun fromMap(map: Map<*, *>): SubtitleHit = SubtitleHit(
+            source = map["source"]?.toString().orEmpty(),
+            entryName = map["entryName"]?.toString().orEmpty(),
+            fileName = map["fileName"]?.toString().orEmpty(),
+            url = map["url"]?.toString().orEmpty(),
+            isArchive = map["isArchive"] == true,
+            language = map["language"]?.toString().orEmpty(),
+        )
+    }
+}
+
+/** A subtitle file downloaded into local storage and ready to parse. */
+data class DownloadedSubtitle(val file: File, val hit: SubtitleHit)
+
+/** Search or download failed; [code] is a stable wire name for the Flutter side. */
+class SubtitleWebException(val code: String, message: String) : Exception(message)
+
+/**
+ * Minimal `HttpURLConnection` client for Japanese subtitle repositories.
+ *
+ * Deliberately dependency-free so the 6 MB APK stays lean: Jimaku exposes a REST
+ * API (BYOK header), Kitsunekko is scraped from its public directory listing.
+ * Pure Kotlin + org.json, so the parsing paths run on the JVM in unit tests
+ * against a loopback HTTP server.
+ */
+class SubtitleWebClient(
+    private val jimakuApiKey: String? = null,
+    private val connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+    private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
+    private val jimakuBaseUrl: String = "https://jimaku.cc",
+    private val kitsunekkoBaseUrl: String = "https://kitsunekko.net",
+) {
+    /** Searches Jimaku (top entries flattened to files) and Kitsunekko (titles). */
+    fun search(query: String): List<SubtitleHit> {
+        val trimmed = query.trim()
+        require(trimmed.isNotEmpty()) { "Kata kunci pencarian kosong." }
+        val results = mutableListOf<SubtitleHit>()
+        var jimakuError: SubtitleWebException? = null
+        runCatching { searchJimaku(trimmed) }
+            .onSuccess { results += it }
+            .onFailure { error ->
+                (error as? SubtitleWebException)?.let { jimakuError = it } ?: throw error
+            }
+        results += searchKitsunekko(trimmed)
+        if (results.isEmpty()) jimakuError?.let { throw it }
+        return results
+    }
+
+    fun searchJimaku(query: String): List<SubtitleHit> = guarded("jimaku") {
+        val entries: JSONArray = JSONArray(get(
+            url = "$jimakuBaseUrl/api/entries/search?query=${urlEncode(query)}",
+            authHeader = jimakuApiKey?.takeIf { it.isNotBlank() },
+        ))
+        entries.entries()
+            .take(MAX_ENTRIES_PER_SEARCH)
+            .flatMap { entry ->
+                val id = entry.optLong("id")
+                if (id <= 0L) return@flatMap emptyList()
+                val entryName = entry.stringOr("japanese_name", "english_name", "name")
+                runCatching { jimakuFiles(id, entryName) }.getOrElse { emptyList() }
+            }
+    }
+
+    /** Titles under the Japanese directory whose name matches [query]. */
+    fun searchKitsunekko(query: String): List<SubtitleHit> = guarded("kitsunekko") {
+        val html = get(url = "$kitsunekkoBaseUrl/dirlist.php?dir=${urlEncode(KITSUNEKKO_DIR)}")
+        val normalized = query.lowercase().filterNot { it.isWhitespace() }
+        KITSUNEKKO_LINK.findAll(html)
+            .mapNotNull { match ->
+                val href = match.groupValues[1]
+                val name = linkName(href, match.groupValues[2])
+                val matches = name.lowercase().filterNot { it.isWhitespace() }.contains(normalized)
+                if (!matches || name.isBlank()) return@mapNotNull null
+                SubtitleHit(
+                    source = "kitsunekko",
+                    entryName = name,
+                    fileName = name,
+                    url = resolveUrl("$kitsunekkoBaseUrl/dirlist.php?dir=${urlEncode(KITSUNEKKO_DIR)}", href),
+                    isArchive = false,
+                    language = "ja",
+                )
+            }
+            .toList()
+            .sortedBy { it.entryName.lowercase() }
+            .take(MAX_KITSUNEKKO_HITS)
+    }
+
+    /** Files of one Kitsunekko title directory, filtered to subtitle formats. */
+    fun kitsunekkoFiles(hit: SubtitleHit): List<SubtitleHit> = guarded("kitsunekko") {
+        val html = get(url = hit.url)
+        KITSUNEKKO_LINK.findAll(html)
+            .mapNotNull { match ->
+                val href = match.groupValues[1]
+                val name = linkName(href, match.groupValues[2])
+                if (!SUBTITLE_NAME.containsMatchIn(name)) return@mapNotNull null
+                SubtitleHit(
+                    source = "kitsunekko",
+                    entryName = hit.entryName,
+                    fileName = name,
+                    url = resolveUrl(hit.url, href),
+                    isArchive = name.lowercase().endsWith(".zip"),
+                    language = "ja",
+                )
+            }
+            .toList()
+    }
+
+    /** Streams [hit] into [directory] (created on demand) with a size cap. */
+    fun download(hit: SubtitleHit, directory: File): DownloadedSubtitle {
+        require(hit.url.startsWith("http")) { "URL subtitle tidak valid." }
+        directory.mkdirs()
+        val target = uniqueFile(directory, hit.fileName)
+        try {
+            val connection = open(hit.url, authHeader = jimakuAuthFor(hit))
+            try {
+                if (connection.responseCode !in 200..299) {
+                    throw SubtitleWebException(CODE_HTTP, "Unduhan gagal: HTTP ${connection.responseCode}.")
+                }
+                val declared = connection.contentLengthLong
+                if (declared > MAX_DOWNLOAD_BYTES) {
+                    throw SubtitleWebException(CODE_TOO_LARGE, "Berkas subtitle terlalu besar (> ${MAX_DOWNLOAD_BYTES / (1 shl 20)} MB).")
+                }
+                connection.inputStream.use { input ->
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var total = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > MAX_DOWNLOAD_BYTES) {
+                                throw SubtitleWebException(CODE_TOO_LARGE, "Berkas subtitle terlalu besar (> ${MAX_DOWNLOAD_BYTES / (1 shl 20)} MB).")
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                        if (total == 0L) {
+                            throw SubtitleWebException(CODE_BAD_RESPONSE, "Berkas subtitle kosong.")
+                        }
+                    }
+                }
+            } finally {
+                connection.disconnect()
+            }
+        } catch (error: FileNotFoundException) {
+            target.delete()
+            throw SubtitleWebException(CODE_HTTP, "URL subtitle tidak ditemukan.")
+        } catch (error: SocketTimeoutException) {
+            target.delete()
+            throw SubtitleWebException(CODE_TIMEOUT, "Koneksi habis waktu saat mengunduh subtitle.")
+        } catch (error: UnknownHostException) {
+            target.delete()
+            throw SubtitleWebException(CODE_OFFLINE, "Tidak ada koneksi internet ke penyedia subtitle.")
+        } catch (error: IOException) {
+            target.delete()
+            throw SubtitleWebException(CODE_OFFLINE, "Jaringan gagal: ${error.message ?: "kesalahan IO"}.")
+        } catch (error: Throwable) {
+            target.delete()
+            throw error
+        }
+        return DownloadedSubtitle(target, hit)
+    }
+
+    /** Extracts `.ass`/`.srt`/`.vtt` entries from a downloaded archive, deleting the zip. */
+    fun extractSubtitles(archive: File, directory: File): List<File> {
+        val extracted = mutableListOf<File>()
+        try {
+            java.util.zip.ZipInputStream(archive.inputStream().buffered()).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val name = entry.name.substringAfterLast('/')
+                    if (!entry.isDirectory && SUBTITLE_NAME.containsMatchIn(name)) {
+                        val target = uniqueFile(directory, name)
+                        target.outputStream().use { output -> zip.copyTo(output) }
+                        extracted += target
+                    }
+                }
+            }
+        } finally {
+            archive.delete()
+        }
+        if (extracted.isEmpty()) {
+            throw SubtitleWebException(CODE_BAD_RESPONSE, "Arsip tidak berisi berkas .ass/.srt/.vtt.")
+        }
+        return extracted
+    }
+
+    private fun jimakuFiles(id: Long, entryName: String): List<SubtitleHit> {
+        val files: JSONArray = JSONArray(get(
+            url = "$jimakuBaseUrl/api/entries/$id/files",
+            authHeader = jimakuApiKey?.takeIf { it.isNotBlank() },
+        ))
+        return files.entries()
+            .mapNotNull { file ->
+                val name = file.stringOr("name", "filename")
+                val url = file.stringOr("url")
+                if (name.isBlank() || url.isBlank() || name.lowercase().endsWith(".zip")) return@mapNotNull null
+                if (!SUBTITLE_NAME.containsMatchIn(name)) return@mapNotNull null
+                SubtitleHit(
+                    source = "jimaku",
+                    entryName = entryName,
+                    fileName = name,
+                    url = url,
+                    isArchive = false,
+                    language = "ja",
+                )
+            }
+    }
+
+    private fun jimakuAuthFor(hit: SubtitleHit): String? =
+        jimakuApiKey?.takeIf { it.isNotBlank() && hit.source == "jimaku" }
+
+    private fun get(url: String, authHeader: String? = null): String {
+        val connection = open(url, authHeader)
+        try {
+            return when (connection.responseCode) {
+                in 200..299 -> connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                401, 403 -> throw SubtitleWebException(CODE_AUTH, "Butuh API key Jimaku yang valid (atur di Pengaturan).")
+                429 -> throw SubtitleWebException(CODE_HTTP, "Penyedia subtitle membatasi laju permintaan; coba lagi nanti.")
+                else -> throw SubtitleWebException(CODE_HTTP, "Pencarian gagal: HTTP ${connection.responseCode}.")
+            }
+        } catch (error: SocketTimeoutException) {
+            throw SubtitleWebException(CODE_TIMEOUT, "Koneksi habis waktu saat mencari subtitle.")
+        } catch (error: UnknownHostException) {
+            throw SubtitleWebException(CODE_OFFLINE, "Tidak ada koneksi internet ke penyedia subtitle.")
+        } catch (error: IOException) {
+            throw SubtitleWebException(CODE_OFFLINE, "Jaringan gagal: ${error.message ?: "kesalahan IO"}.")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun open(url: String, authHeader: String?): HttpURLConnection {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "*/*")
+            authHeader?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Authorization", it) }
+        }
+        return connection
+    }
+
+    private inline fun <T> guarded(source: String, block: () -> T): T = try {
+        block()
+    } catch (error: SubtitleWebException) {
+        throw error
+    } catch (error: SocketTimeoutException) {
+        throw SubtitleWebException(CODE_TIMEOUT, "Koneksi habis waktu ke $source.")
+    } catch (error: UnknownHostException) {
+        throw SubtitleWebException(CODE_OFFLINE, "Tidak ada koneksi internet ke $source.")
+    } catch (error: IOException) {
+        throw SubtitleWebException(CODE_OFFLINE, "Jaringan gagal: ${error.message ?: "kesalahan IO"}.")
+    } catch (error: Throwable) {
+        throw SubtitleWebException(CODE_BAD_RESPONSE, "Jawaban $source tidak bisa dibaca: ${error.message ?: "format tak dikenal"}.")
+    }
+
+    private fun JSONArray.entries(): List<org.json.JSONObject> = buildList {
+        for (index in 0 until length()) add(getJSONObject(index))
+    }
+
+    private fun org.json.JSONObject.stringOr(vararg keys: String): String {
+        for (key in keys) {
+            val value = optString(key, "")
+            if (value.isNotBlank()) return value
+        }
+        return ""
+    }
+
+    private fun urlEncode(value: String): String = java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
+
+    /** Readable name of a directory link: anchor text first, else the decoded href slug. */
+    private fun linkName(href: String, anchorText: String): String {
+        if (anchorText.isNotBlank()) return anchorText.trim()
+        return runCatching {
+            java.net.URLDecoder.decode(href.trimEnd('/').substringAfterLast('/'), Charsets.UTF_8.name())
+        }.getOrDefault(href.trimEnd('/').substringAfterLast('/'))
+    }
+
+    companion object {
+        const val CODE_OFFLINE = "SUBTITLE_OFFLINE"
+        const val CODE_TIMEOUT = "SUBTITLE_TIMEOUT"
+        const val CODE_HTTP = "SUBTITLE_HTTP"
+        const val CODE_AUTH = "SUBTITLE_AUTH"
+        const val CODE_BAD_RESPONSE = "SUBTITLE_BAD_RESPONSE"
+        const val CODE_TOO_LARGE = "SUBTITLE_TOO_LARGE"
+        const val USER_AGENT = "Hiyori/2.0 (Android; Japanese immersion player)"
+        const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000
+        const val DEFAULT_READ_TIMEOUT_MS = 20_000
+        const val MAX_DOWNLOAD_BYTES: Long = 20L * 1024 * 1024
+        private const val MAX_ENTRIES_PER_SEARCH = 5
+        private const val MAX_KITSUNEKKO_HITS = 40
+        private const val KITSUNEKKO_DIR = "subtitles/japanese/"
+        private val SUBTITLE_NAME = Regex("""\.(ass|srt|vtt)$""", RegexOption.IGNORE_CASE)
+        private val KITSUNEKKO_LINK = Regex("""<a\s+href="([^"]+)"[^>]*>([^<]*)</a>""", RegexOption.IGNORE_CASE)
+
+        /** Distinct file name inside [directory], never overwriting a previous download. */
+        fun uniqueFile(directory: File, rawName: String): File {
+            val safe = rawName.substringAfterLast('/').replace(Regex("""[\\:*?"<>|]"""), "_").ifBlank { "subtitle.ass" }
+            var candidate = File(directory, safe)
+            var index = 1
+            val dot = safe.lastIndexOf('.')
+            val base = if (dot > 0) safe.substring(0, dot) else safe
+            val ext = if (dot > 0) safe.substring(dot) else ""
+            while (candidate.exists()) {
+                candidate = File(directory, "$base-${index++}$ext")
+            }
+            return candidate
+        }
+
+        /** Joins a possibly-relative href with the page URL it was found on. */
+        fun resolveUrl(pageUrl: String, href: String): String = try {
+            URL(URL(pageUrl), href).toString()
+        } catch (error: Exception) {
+            href
+        }
+    }
+}

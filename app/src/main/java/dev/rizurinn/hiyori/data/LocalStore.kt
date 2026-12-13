@@ -195,6 +195,13 @@ class LocalStore(context: Context) {
         saveSources(MediaSourceStore.remove(loadSources(), uri))
     }
 
+    /** Optional Jimaku API key (BYOK) used by the online subtitle search. */
+    fun loadJimakuApiKey(): String? = preferences.getString(KEY_JIMAKU_API_KEY, null)
+
+    fun saveJimakuApiKey(value: String?) {
+        preferences.edit().putString(KEY_JIMAKU_API_KEY, value?.takeIf { it.isNotBlank() }).apply()
+    }
+
     private fun saveSources(sources: List<MediaSource>) {
         preferences.edit().putString(KEY_SOURCES, MediaSourceStore.encode(sources)).apply()
     }
@@ -205,6 +212,7 @@ class LocalStore(context: Context) {
         const val KEY_LANGUAGE = "study_language"
         const val KEY_PAUSE_ON_LOOKUP = "pause_on_lookup"
         const val KEY_SUBTITLE_OFFSET = "subtitle_offset_ms"
+        const val KEY_JIMAKU_API_KEY = "jimaku_api_key"
         const val KEY_SUBTITLE_SCALE = "subtitle_scale"
         const val KEY_SUBTITLE_BOTTOM_PADDING = "subtitle_bottom_padding"
         const val KEY_PLAYBACK_SPEED = "playback_speed"
