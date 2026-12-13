@@ -7,7 +7,75 @@
 
 ---
 
-## Status Overview
+# v2.0 Overhaul Roadmap (Phase 1 – Phase 5)
+
+> **v2.0 direction:** video-player-first, hybrid online/offline. `INTERNET` is allowed again, heavy
+> dictionary blobs leave the APK in favour of on-demand download / import, subtitles can be fetched
+> online, and AI translation plus rich AnkiDroid mining land in later phases.
+> Spec: `CLAUDE.md` (`<v2_roadmap>`).
+
+| Phase | Focus Area | Status | Build Verified |
+| :--- | :--- | :--- | :--- |
+| **P1** | Audit, Asset Slimming & Docs Reset | `IN PROGRESS` | `PASS` — 2026-12-13: `flutter analyze` 0 issues, `flutter test` 129/129, `flutter build aar` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 113/113 JVM tests, lint 0 errors / 36 warnings |
+| **P2** | Video-Player-First UI & 60fps Optimization | `NOT STARTED` | — |
+| **P3** | Online Subtitle Search & Downloader | `NOT STARTED` | — |
+| **P4** | AI Contextual Translation & Sentence Breakdown | `NOT STARTED` | — |
+| **P5** | Rich AnkiDroid Mining (Frame + Audio) & Final QA | `NOT STARTED` | — |
+
+## Phase 1: Audit, Asset Slimming & Docs Reset
+- [x] Rewrite `CLAUDE.md` for the v2.0 video-player-first / hybrid online-offline architecture (done in `0b8e2d8`).
+- [x] Archive the v1 M0–M6 record under `## v1 Archive` and open this roadmap.
+- [x] Restore `INTERNET` and `ACCESS_NETWORK_STATE` in `app/src/main/AndroidManifest.xml` (both present in the merged debug manifest).
+- [x] On-demand dictionary manager structure: `DictionaryArtifact` catalog, `DictionaryStore` in `noBackupFilesDir/dictionary`, streaming `DictionaryDownloader`, and an empty-database fallback so a missing dictionary never crashes the app.
+- [ ] Remove the 20 MB `jmdict-eng.sqlite.gz` blob from `app/src/main/assets/dictionary/` — **blocked**: the delete needs an approval that was not answered. The code already tolerates its absence; the 21 MB IPADIC lexicon stays packaged because `CLAUDE.md` keeps the v1 segmenter.
+- [x] Build gate: `flutter analyze --no-pub` → 0 issues, `flutter test` → 129/129, `flutter build aar --debug` → exit 0, then `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 113/113 JVM tests, lint 0 errors / 36 warnings.
+
+## Phase 2: Video-Player-First UI & 60fps Mid-Range Optimization
+- [ ] Navigation centred on Video Library / Recent Playback, Mined Cards and Settings, launching straight into the fullscreen player.
+- [ ] `HiyoriPlayerView.kt` lifecycle + 100 ms notifier isolation so 60 fps playback and subtitle scrolling hold on mid-range hardware.
+
+## Phase 3: Online Subtitle Search & Downloader
+- [ ] Kotlin HTTP client in `HiyoriNativeBridge.kt` for Japanese subtitle repositories (Jimaku / OpenSubtitles).
+- [ ] Subtitles stored in `filesDir/subtitles/`, auto-linked to the library video, with a Subtitle Search sheet from player and library cards.
+
+## Phase 4: AI Contextual Translation & Sentence Breakdown
+- [ ] BYOK AI service layer (Gemini `generateContent`, OpenAI-compatible `/v1/chat/completions`) configured from Settings.
+- [ ] AI Explain tab in the lookup sheet, cached in SQLite for offline reuse.
+
+## Phase 5: Rich AnkiDroid Mining (Frame + Audio) & Final QA
+- [ ] `MediaExtractor` + `MediaMuxer` cue audio clips and `MediaMetadataRetriever` / `PixelCopy` frame snapshots, handed to AnkiDroid through `FileProvider`.
+- [ ] `Audio` and `Image` fields in the AnkiDroid mapping, then full test / lint / build gate.
+
+---
+
+# v2.0 Execution Log
+
+> One entry per verified task. Quote the exact command and its output, or label the result `Not verified:`.
+
+### [2026-12-13] — Phase 1: Audit, Asset Slimming & Build Check
+
+- **Session start:** `git status` clean on `a83bf31` (v1 Milestone 6 checkpoint), `git log -n 1` = `0b8e2d8 Revise CLAUDE.md for v2.0 overhaul and goals` — `CLAUDE.md` already carries the v2.0 spec, so only `MILESTONES.md` needed the roadmap reset.
+- **Docs reset:** `CLAUDE.md` verified against the v2.0 brief; `MILESTONES.md` now opens with the Phase 1–5 roadmap and the v1 M0–M6 record moved under `## v1 Archive`.
+- **Manifest:** `tools:node="remove"` blocks replaced with real declarations. Merged debug manifest contains `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE`.
+- **Dictionary manager:** new `DictionaryCatalog.kt` (`DictionaryArtifact`: `jmdict.sqlite`, `jmdict.lexicon`), `DictionaryStore.kt` (installs into `noBackupFilesDir/dictionary` through the existing 8 KB streaming copy, `.part` + rename), `DictionaryDownloader.kt` (`HttpURLConnection`, redirects, `Content-Length` verification). `DictionaryRepository.ensureReady()` now opens or creates the database even when nothing is installed and only builds the segmenter when the lexicon is present, so a missing dictionary degrades to "no segmentation" instead of an exception; `install(artifact, url)` is the download entry point. `DictionaryInstaller.installBundled()`, `InstalledAssets` and `assetSize()` are gone with the bundled-only path.
+- **Verification (exact order, same run):**
+  - `flutter analyze --no-pub` → `No issues found!`
+  - `flutter test` → `All tests passed!` (129/129)
+  - `flutter build aar --debug` → exit 0
+  - `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL in 2m 38s`, 104 actionable tasks
+  - `app/build/test-results/testDebugUnitTest/*.xml` → 113 tests, 0 failures, 0 errors, 0 skipped (15 suites)
+  - `app/build/reports/lint-results-debug.txt` → `0 errors, 36 warnings`
+  - `app/build/outputs/apk/debug/app-debug.apk` → 185 MB (debug, unstripped)
+- **Toolchain installed in this workspace (not in the repo):** Flutter 3.50.3 / Dart 3.14.3 in `~/opt/flutter`, Gradle 9.5.0 distributions pre-seeded into `~/.gradle/wrapper/dists`, Android SDK platform 36 + build-tools 36.0.0 + NDK 28.2.13676358 under `~/opt/android-sdk`, proxy settings in `~/.gradle/gradle.properties`, `ANDROID_USER_HOME=/tmp/android-home`. Every one of these was needed: the repo's `compileSdk = 36`, Flutter's gradle plugin requires NDK r28c, and the sandbox's Java HTTP stack does not honour the egress proxy.
+- **Open:** deleting `app/src/main/assets/dictionary/jmdict-eng.sqlite.gz` (20 MB) waits on an approval that timed out; nothing else in Phase 1 is outstanding.
+
+---
+
+# v1 Archive
+
+> **Frozen.** The v1 M0–M6 record below is kept for history and is no longer maintained.
+
+## v1 Status Overview
 
 | Milestone | Focus Area | Status | Build Verified |
 | :--- | :--- | :--- | :--- |
@@ -77,7 +145,10 @@
 
 ---
 
-## AI Execution Log
+## v1 AI Execution Log
+
+<details>
+<summary>v1 execution log, M0–M6 (2026-12-11 – 2026-12-12) — expand</summary>
 
 ### [YYYY-MM-DD] — Session Initialization
 - **Active Milestone:** M0
@@ -221,3 +292,9 @@ Flutter 3.50.3 / Dart 3.14.3, Android SDK 36 (platform 36, build-tools 36.0.0, p
 - **Verification (same run, exact order):** `flutter analyze --no-pub` → No issues found; `flutter test` → 129/129; `flutter build aar --debug` → exit 0, `flutter_debug-1.0.aar` 02:14; `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → BUILD SUCCESSFUL, 113 JVM tests / 0 failures / 0 skipped, lint 0 errors / 36 warnings, `app-debug.apk` 02:15.
 - **Fixes during the gate:** the new `subtitleUri` parameter broke `MediaSourceTest`'s positional constructor call — the helper now uses named arguments and the round-trip case covers `subtitleUri`; two unused imports in `milestone6_test.dart` removed.
 - **Next Step:** install `app/build/outputs/apk/debug/app-debug.apk` on the A05s (`adb install -r`) and re-run the five device scenarios. No emulator/device is attached in this workspace, so the device pass itself is not verified here.
+
+</details>
+
+---
+
+*(End of v1 archive. v2.0 work is tracked in the roadmap and execution log above.)*

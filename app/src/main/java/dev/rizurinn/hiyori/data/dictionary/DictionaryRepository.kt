@@ -31,24 +31,54 @@ class DictionaryRepository(private val context: Context) {
             size > LOOKUP_CACHE_SIZE
     }
 
+    val store = DictionaryStore(context)
+
+    private var packagedChecked = false
+
     fun isReady(): Boolean = segmenter != null && dao != null
 
-    /** Installs the bundled assets (first launch only) and opens both stores. */
+    /** True once the SQLite store is open: imports and lookups work even without the lexicon. */
+    fun isDatabaseReady(): Boolean = dao != null
+
+    /**
+     * Opens both dictionary stores, installing the packaged copies first when a build still has them.
+     *
+     * v2.0 ships no bundled blobs: with nothing installed the database is created empty so the
+     * Yomichan importer still works, and the segmenter stays absent — [tokenize] then returns an
+     * empty list and [isReady] stays false until the lexicon is downloaded.
+     */
     @Synchronized
     fun ensureReady(onProgress: (Float) -> Unit = {}): Boolean {
-        if (isReady()) return true
-        val assets = DictionaryInstaller.installBundled(context, onProgress)
-        val database = SQLiteDatabase.openOrCreateDatabase(assets.database, null)
-        val dao = DictionaryDao(database).also {
-            it.configurePragmas()
-            it.ensureSchema()
+        if (!packagedChecked) {
+            store.installPackaged(DictionaryArtifact.DATABASE, onProgress)
+            store.installPackaged(DictionaryArtifact.LEXICON, onProgress)
+            packagedChecked = true
         }
-        val lexicon = MappedLexicon.open(assets.lexicon)
-        this.database = database
-        this.dao = dao
-        this.lexicon = lexicon
-        this.segmenter = JapaneseSegmenter(lexicon)
-        return true
+        if (!isDatabaseReady()) {
+            val database = store.openDatabase()
+            val dao = DictionaryDao(database).also {
+                it.configurePragmas()
+                it.ensureSchema()
+            }
+            this.database = database
+            this.dao = dao
+        }
+        if (segmenter == null && store.isInstalled(DictionaryArtifact.LEXICON)) {
+            val lexicon = MappedLexicon.open(store.file(DictionaryArtifact.LEXICON))
+            this.lexicon = lexicon
+            this.segmenter = JapaneseSegmenter(lexicon)
+        }
+        return isDatabaseReady()
+    }
+
+    /** Downloads one artifact and opens the stores; throws [java.io.IOException] when it fails. */
+    fun install(
+        artifact: DictionaryArtifact,
+        url: String,
+        onProgress: (Float) -> Unit = {},
+    ): Boolean {
+        DictionaryDownloader(store).download(artifact, url, onProgress)
+        return ensureReady(onProgress)
     }
 
     fun tokenize(text: String): List<MorphemeToken> {
