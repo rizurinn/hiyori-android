@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import 'ai/ai_explanation.dart';
 import 'dictionary/dictionary_models.dart';
 import 'dictionary/dictionary_panel.dart';
 import 'subtitles/subtitle_search_sheet.dart';
@@ -835,9 +836,54 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  // --- AI Explain / Translate (BYOK Gemini or OpenAI-compatible) -----------
+
+  AiExplanation? aiExplanation;
+  bool aiLoading = false;
+  String? aiError;
+
+  /// Explains [sentence] in context (cached-first, so repeats stay offline).
+  Future<void> explainSentence({
+    required String sentence,
+    String surface = '',
+    String reading = '',
+  }) async {
+    if (sentence.trim().isEmpty || aiLoading) return;
+    aiLoading = true;
+    aiError = null;
+    notifyListeners();
+    try {
+      final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+        'explainSentence',
+        {'sentence': sentence, 'surface': surface, 'reading': reading},
+      );
+      aiExplanation = result == null
+          ? null
+          : AiExplanation.fromMap(result);
+    } on PlatformException catch (error) {
+      aiError = error.message ?? 'Permintaan AI gagal.';
+      aiExplanation = null;
+    }
+    aiLoading = false;
+    notifyListeners();
+  }
+
+  /// AI config in Settings: provider, key, model, endpoint, target language.
+  Future<Map<Object?, Object?>?> loadAiConfig() => hiyoriChannel
+      .invokeMethod<Object?>('aiConfig')
+      .then((value) => value as Map<Object?, Object?>?)
+      .catchError((Object error) => null);
+
+  Future<void> saveAiConfig(Map<Object?, Object?> config) async {
+    try {
+      await hiyoriChannel.invokeMethod<Object?>('saveAiConfig', config);
+    } on PlatformException catch (error) {
+      errorMessage = error.message ?? 'Konfigurasi AI gagal disimpan.';
+    }
+  }
+
   /// Nudges subtitle sync by [deltaMs] (the +-50 ms controls in the player).
-  Future<void> nudgeSubtitleOffset(int deltaMs) async {
-    final next = (subtitleOffsetMs + deltaMs).clamp(-10000, 10000);
+  Future<void> nudgeSubtitleOffset(int deltaMs) async {    final next = (subtitleOffsetMs + deltaMs).clamp(-10000, 10000);
     subtitleOffsetMs = next;
     activeCueNotifier.value = findActiveCueIndex(
       cues,
@@ -2911,6 +2957,7 @@ class _PlayerCardState extends State<PlayerCard> {
           showPitch: widget.state.pitchVisible,
           onMine: widget.state.saveSelectedCard,
           onClose: () => widget.state.closeDictionary(),
+          aiSection: _aiSection(),
         ),
         child: SizedBox(
           height: MediaQuery.sizeOf(context).height,
@@ -2935,10 +2982,31 @@ class _PlayerCardState extends State<PlayerCard> {
         showPitch: widget.state.pitchVisible,
         onMine: widget.state.saveSelectedCard,
         onClose: () => widget.state.closeDictionary(),
+        aiSection: _aiSection(),
       ),
       child: SectionCard(
         title: widget.state.sourceTitle,
         child: playerAndControls,
+      ),
+    );
+  }
+
+  /// The "AI Explain" block bound to the active subtitle line, shown inside
+  /// the tap-to-lookup dictionary sheet.
+  Widget? _aiSection() {
+    final SubtitleCue? cue = widget.state.currentCue;
+    if (cue == null) return null;
+    return AiExplainSection(
+      sentence: cue.text,
+      surface: widget.state.selectedToken?.surface ?? '',
+      reading: widget.state.selectedToken?.reading ?? '',
+      explanation: widget.state.aiExplanation,
+      loading: widget.state.aiLoading,
+      error: widget.state.aiError,
+      onExplain: () => widget.state.explainSentence(
+        sentence: cue.text,
+        surface: widget.state.selectedToken?.surface ?? '',
+        reading: widget.state.selectedToken?.reading ?? '',
       ),
     );
   }
@@ -4139,10 +4207,133 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
 }
 
 
-class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key, required this.state});
+/// Settings card for the BYOK AI assistant (Phase 4): provider, API key,
+/// model, optional custom endpoint, and the explanation target language.
+class AiSettingsCard extends StatefulWidget {
+  const AiSettingsCard({super.key, required this.state});
 
   final AppState state;
+
+  @override
+  State<AiSettingsCard> createState() => _AiSettingsCardState();
+}
+
+class _AiSettingsCardState extends State<AiSettingsCard> {
+  final TextEditingController _apiKey = TextEditingController();
+  final TextEditingController _model = TextEditingController();
+  final TextEditingController _endpoint = TextEditingController();
+  final TextEditingController _targetLanguage = TextEditingController(
+    text: 'Bahasa Indonesia',
+  );
+  String _provider = 'gemini';
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final Map<Object?, Object?>? config = await widget.state.loadAiConfig();
+    if (!mounted || config == null) return;
+    setState(() {
+      _provider = config['provider']?.toString() ?? 'gemini';
+      _model.text = config['model']?.toString() ?? '';
+      _endpoint.text = config['endpoint']?.toString() ?? '';
+      _targetLanguage.text =
+          config['targetLanguage']?.toString() ?? 'Bahasa Indonesia';
+      _loaded = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    _apiKey.dispose();
+    _model.dispose();
+    _endpoint.dispose();
+    _targetLanguage.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SectionCard(
+      title: 'AI Explain (BYOK)',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment<String>(value: 'gemini', label: Text('Gemini')),
+              ButtonSegment<String>(value: 'openai', label: Text('OpenAI')),
+            ],
+            selected: <String>{_provider},
+            showSelectedIcon: false,
+            onSelectionChanged: (Set<String> selection) =>
+                setState(() => _provider = selection.first),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('ai-api-key'),
+            controller: _apiKey,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'API key',
+              helperText: 'Disimpan di perangkat, tidak pernah dikirim ke mana pun selain penyedia.',
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('ai-model'),
+            controller: _model,
+            decoration: InputDecoration(
+              labelText: 'Model',
+              hintText: _provider == 'gemini'
+                  ? 'gemini-2.0-flash'
+                  : 'gpt-4o-mini atau model kompatibel',
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('ai-endpoint'),
+            controller: _endpoint,
+            decoration: InputDecoration(
+              labelText: 'Custom Base URL (opsional)',
+              hintText: _provider == 'gemini'
+                  ? 'https://generativelanguage.googleapis.com/v1beta/models/…:generateContent'
+                  : 'https://…/v1/chat/completions (OpenRouter, DeepSeek, Groq, Ollama…)',
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('ai-target-language'),
+            controller: _targetLanguage,
+            decoration: const InputDecoration(labelText: 'Bahasa tujuan'),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            key: const Key('ai-save'),
+            onPressed: _loaded
+                ? () => widget.state.saveAiConfig(<Object?, Object?>{
+                    'provider': _provider,
+                    'apiKey': _apiKey.text.trim(),
+                    'model': _model.text.trim(),
+                    'targetLanguage': _targetLanguage.text.trim(),
+                    'endpoint': _endpoint.text.trim(),
+                  })
+                : null,
+            icon: const Icon(Icons.save_outlined, size: 18),
+            label: const Text('Simpan AI'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({super.key, required this.state});  final AppState state;
 
   @override
   Widget build(BuildContext context) {
@@ -4311,6 +4502,8 @@ class SettingsPage extends StatelessWidget {
             style: TextStyle(color: _muted),
           ),
         ),
+        const SizedBox(height: 12),
+        AiSettingsCard(state: state),
       ],
     );
   }

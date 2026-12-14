@@ -202,6 +202,26 @@ class LocalStore(context: Context) {
         preferences.edit().putString(KEY_JIMAKU_API_KEY, value?.takeIf { it.isNotBlank() }).apply()
     }
 
+    /** BYOK AI assistant settings (provider, key, model, endpoint, target language). */
+    fun loadAiConfig(): AiTranslationClient.AiConfig = AiTranslationClient.AiConfig(
+        provider = preferences.getString(KEY_AI_PROVIDER, null)
+            ?: AiTranslationClient.PROVIDER_GEMINI,
+        apiKey = preferences.getString(KEY_AI_API_KEY, null).orEmpty(),
+        model = preferences.getString(KEY_AI_MODEL, null).orEmpty(),
+        targetLanguage = preferences.getString(KEY_AI_TARGET_LANGUAGE, null) ?: "Bahasa Indonesia",
+        endpoint = preferences.getString(KEY_AI_ENDPOINT, null).orEmpty(),
+    )
+
+    fun saveAiConfig(value: AiTranslationClient.AiConfig) {
+        preferences.edit()
+            .putString(KEY_AI_PROVIDER, value.provider)
+            .putString(KEY_AI_API_KEY, value.apiKey.takeIf { it.isNotBlank() })
+            .putString(KEY_AI_MODEL, value.model.takeIf { it.isNotBlank() })
+            .putString(KEY_AI_TARGET_LANGUAGE, value.targetLanguage.ifBlank { "Bahasa Indonesia" })
+            .putString(KEY_AI_ENDPOINT, value.endpoint.takeIf { it.isNotBlank() })
+            .apply()
+    }
+
     private fun saveSources(sources: List<MediaSource>) {
         preferences.edit().putString(KEY_SOURCES, MediaSourceStore.encode(sources)).apply()
     }
@@ -213,6 +233,11 @@ class LocalStore(context: Context) {
         const val KEY_PAUSE_ON_LOOKUP = "pause_on_lookup"
         const val KEY_SUBTITLE_OFFSET = "subtitle_offset_ms"
         const val KEY_JIMAKU_API_KEY = "jimaku_api_key"
+        const val KEY_AI_PROVIDER = "ai_provider"
+        const val KEY_AI_API_KEY = "ai_api_key"
+        const val KEY_AI_MODEL = "ai_model"
+        const val KEY_AI_TARGET_LANGUAGE = "ai_target_language"
+        const val KEY_AI_ENDPOINT = "ai_endpoint"
         const val KEY_SUBTITLE_SCALE = "subtitle_scale"
         const val KEY_SUBTITLE_BOTTOM_PADDING = "subtitle_bottom_padding"
         const val KEY_PLAYBACK_SPEED = "playback_speed"

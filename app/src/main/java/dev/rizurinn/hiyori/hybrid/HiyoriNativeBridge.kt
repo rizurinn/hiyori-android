@@ -29,6 +29,8 @@ import dev.rizurinn.hiyori.data.SubtitleHit
 import dev.rizurinn.hiyori.data.SubtitleParser
 import dev.rizurinn.hiyori.data.SubtitleWebClient
 import dev.rizurinn.hiyori.data.SubtitleWebException
+import dev.rizurinn.hiyori.data.AiCacheDb
+import dev.rizurinn.hiyori.data.AiTranslationClient
 import dev.rizurinn.hiyori.data.WordToken
 import dev.rizurinn.hiyori.data.dictionary.DictionaryHit
 import dev.rizurinn.hiyori.data.dictionary.DictionaryInfo
@@ -112,6 +114,37 @@ class HiyoriNativeBridge(
                 "setJimakuApiKey" -> {
                     store.saveJimakuApiKey(call.string("apiKey").trim().ifBlank { null })
                     result.success(null)
+                }
+                "explainSentence" -> onIo(result) { explainSentence(call) }
+                "aiConfig" -> onIo(result) {
+                    val config = store.loadAiConfig()
+                    mapOf(
+                        "provider" to config.provider,
+                        "apiKey" to config.apiKey,
+                        "model" to config.model,
+                        "targetLanguage" to config.targetLanguage,
+                        "endpoint" to config.endpoint,
+                        "configured" to config.isConfigured,
+                    )
+                }
+                "saveAiConfig" -> {
+                    val arguments = call.argumentsMap()
+                    store.saveAiConfig(
+                        AiTranslationClient.AiConfig(
+                            provider = (arguments["provider"] as? String).orEmpty()
+                                .ifBlank { AiTranslationClient.PROVIDER_GEMINI },
+                            apiKey = (arguments["apiKey"] as? String).orEmpty().trim(),
+                            model = (arguments["model"] as? String).orEmpty().trim(),
+                            targetLanguage = (arguments["targetLanguage"] as? String).orEmpty()
+                                .ifBlank { "Bahasa Indonesia" },
+                            endpoint = (arguments["endpoint"] as? String).orEmpty().trim(),
+                        ),
+                    )
+                    result.success(null)
+                }
+                "clearAiCache" -> onIo(result) {
+                    aiCache.clear()
+                    null
                 }
                 "importCards" -> launchOpenDocument(
                     PendingAction.IMPORT_CARDS,
@@ -592,6 +625,39 @@ class HiyoriNativeBridge(
     /** Fresh client per call so a just-saved Jimaku key takes effect immediately. */
     private fun subtitleWebClient(): SubtitleWebClient =
         SubtitleWebClient(jimakuApiKey = store.loadJimakuApiKey())
+
+    private var aiCacheStore: AiCacheDb? = null
+    private val aiCache: AiCacheDb
+        get() = aiCacheStore ?: AiCacheDb.open(activity.applicationContext).also { aiCacheStore = it }
+    private val aiClient = AiTranslationClient()
+
+    /** Cached-first sentence explanation: a hit answers offline with zero API spend. */
+    private fun explainSentence(call: MethodCall): Map<String, Any?> {
+        val config = store.loadAiConfig()
+        if (!config.isConfigured) {
+            throw IllegalStateException("AI belum dikonfigurasi. Tambahkan API key di Pengaturan.")
+        }
+        val sentence = call.string("sentence")
+        val surface = call.string("surface")
+        val reading = call.string("reading")
+        val key = AiCacheDb.cacheKey(sentence, config.model, config.targetLanguage)
+        aiCache.get(key)?.let { hit ->
+            return mapOf(
+                "cached" to true,
+                "translation" to hit.translation,
+                "nuance" to hit.nuance,
+                "grammar" to hit.grammar,
+            )
+        }
+        val explanation = aiClient.explain(config, sentence, surface, reading)
+        aiCache.put(key, explanation)
+        return mapOf(
+            "cached" to false,
+            "translation" to explanation.translation,
+            "nuance" to explanation.nuance,
+            "grammar" to explanation.grammar,
+        )
+    }
 
     /** Browser fallback for sources without a usable REST or directory API. */
     private fun subtitleSearchUrl(source: String, rawQuery: String): String {

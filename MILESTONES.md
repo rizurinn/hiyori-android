@@ -19,7 +19,7 @@
 | **P1** | Audit, Asset Slimming & Docs Reset | `COMPLETE` | `PASS` — 2026-12-13: `flutter analyze` 0 issues, `flutter test` 129/129, `flutter build aar --debug` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 117 JVM tests (0 failures, 6 skipped), lint 0 errors / 36 warnings. `app-debug.apk` **216,251,343 → 161,829,681 bytes** (−54,421,662) |
 | **P2** | Video-Player-First UI & 60fps Optimization | `COMPLETE` | `PASS` — 2026-12-13: gate quoted in the log entry below; `app-debug.apk` 161,893,293 bytes |
 | **P3** | Online Subtitle Search & Downloader | `COMPLETE` | `PASS` — 2026-12-13: `flutter analyze` 0 issues, `flutter test` 136/136, `flutter build aar --debug` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 133 JVM tests (0 failures, 6 skipped), lint 0 errors / 36 warnings. `app-debug.apk` 186,546,889 bytes |
-| **P4** | AI Contextual Translation & Sentence Breakdown | `NOT STARTED` | — |
+| **P4** | AI Contextual Translation & Sentence Breakdown | `COMPLETE` | `PASS` — 2026-12-14: `flutter analyze` 0 issues, `flutter test` 143/143, `flutter build aar --debug` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 141 JVM tests (0 failures, 6 skipped), lint 0 errors / 39 warnings, `app-debug.apk` 186,557,413 bytes |
 | **P5** | Rich AnkiDroid Mining (Frame + Audio) & Final QA | `NOT STARTED` | — |
 
 ## Phase 1: Audit, Asset Slimming & Docs Reset
@@ -45,9 +45,9 @@
 - [x] Flutter widget tests (`subtitle_search_sheet_test.dart`, 7 tests): idle copy, field + button submission, loading spinner, empty next step, offline-error state with native code, badge rendering + one-tap attach, directory expansion.
 - [x] Fixes found by the new tests: Kitsunekko link names now prefer the anchor text and URL-decode the href slug (percent-encoded titles like `Spy%20x%20Family` never matched queries before); `invokeListMethod` type argument and a dangling `navigatorKey` reference in `app_shell.dart` fixed.
 
-## Phase 4: AI Contextual Translation & Sentence Breakdown
-- [ ] BYOK AI service layer (Gemini `generateContent`, OpenAI-compatible `/v1/chat/completions`) configured from Settings.
-- [ ] AI Explain tab in the lookup sheet, cached in SQLite for offline reuse.
+## Phase 4: AI Contextual Translation & Sentence Breakdown — `COMPLETE` (2026-12-14)
+- [x] BYOK AI service layer (Gemini `generateContent`, OpenAI-compatible `/v1/chat/completions`) configured from Settings, with an editable **Custom Base URL** for OpenRouter / DeepSeek / Groq / local Ollama alongside Google Gemini.
+- [x] AI Explain section in the lookup sheet, cached in SQLite (`noBackupFilesDir/ai_cache.sqlite`, key `sha256(sentence|model|targetLang)`) for instant offline reuse with zero token spend.
 
 ## Phase 5: Rich AnkiDroid Mining (Frame + Audio) & Final QA
 - [ ] `MediaExtractor` + `MediaMuxer` cue audio clips and `MediaMetadataRetriever` / `PixelCopy` frame snapshots, handed to AnkiDroid through `FileProvider`.
@@ -58,6 +58,21 @@
 # v2.0 Execution Log
 
 > One entry per verified task. Quote the exact command and its result, or label the result `Not verified:`.
+
+### [2026-12-14] — Phase 4: AI Contextual Translation & Sentence Breakdown
+
+- **Client:** `AiTranslationClient.kt` — dependency-free `HttpURLConnection` POST, 10 s connect / 45 s read timeouts, `Hiyori/2.0 (ai explain)` User-Agent. Gemini posts `{base}/v1beta/models/{model}:generateContent?key=…` with `generationConfig.temperature=0.3`; OpenAI-compatible posts `{base}/v1/chat/completions` with `Authorization: Bearer`, system + user messages. `Custom Base URL` (Settings) overrides either endpoint, so OpenRouter/DeepSeek/Groq/Ollama work through the OpenAI path. The model is prompted to answer strict JSON and `extractModelText` + `parseExplanation` strip code fences and tolerate plain-text answers. Error codes `AI_OFFLINE/AI_TIMEOUT/AI_HTTP/AI_AUTH/AI_BAD_RESPONSE`.
+- **Cache:** `AiCacheDb.kt` — SQLite at `noBackupFilesDir/ai_cache.sqlite`, `cache_key = sha256(sentence|model|targetLang)`; `explainSentence` in `HiyoriNativeBridge` answers cached rows without any network call and stores fresh answers after success. `clearAiCache` empties it.
+- **Settings:** `AiSettingsCard` (Settings page, end of list) — Gemini/OpenAI segmented choice, API key, model, Custom Base URL for both providers, target language.
+- **UI:** `flutter_module/lib/ai/ai_explanation.dart` + `DictionaryPanel.aiSection`, bound to the active subtitle cue and selected token, with idle/loading/error/result states and an "offline cache" chip on cached answers.
+- **Verification (exact order, same run, on the final tree):**
+  - `flutter analyze --no-pub` → `No issues found! (ran in 3.3s)`
+  - `flutter test` → `All tests passed!` (+143, includes 7 AI widget tests)
+  - `flutter build aar --debug` → exit 0
+  - `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL in 1m 13s`
+  - test-results XML → `141 tests / 0 failures / 0 errors / 6 skipped` (8 new AI tests)
+  - lint → `0 errors, 39 warnings`; `app-debug.apk` → **186,557,413 bytes**
+- **Not verified:** live calls to real Gemini/OpenAI endpoints (no API keys here); loopback HTTP tests cover the wire format, envelope parsing, auth/HTTP errors. The SQLite cache itself runs on device — JVM tests cover the key derivation and grammar codec only.
 
 ### [2026-12-13] — Phase 3: Online Subtitle Search & Downloader
 

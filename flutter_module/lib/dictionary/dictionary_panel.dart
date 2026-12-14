@@ -22,6 +22,7 @@ class DictionaryPanel extends StatelessWidget {
     this.onClose,
     this.showFurigana = true,
     this.showPitch = true,
+    this.aiSection,
   });
 
   final LookupResult? result;
@@ -34,6 +35,9 @@ class DictionaryPanel extends StatelessWidget {
 
   /// Settings › pitch accent display: hides the pill and mora diagram.
   final bool showPitch;
+
+  /// Optional "AI Explain" block rendered under the entry header.
+  final Widget? aiSection;
 
   @override
   Widget build(BuildContext context) {
@@ -113,6 +117,7 @@ class DictionaryPanel extends StatelessWidget {
 
     final bool hasPitch = result.pitchAccent.isNotEmpty;
     return <Widget>[
+      ?aiSection,
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
