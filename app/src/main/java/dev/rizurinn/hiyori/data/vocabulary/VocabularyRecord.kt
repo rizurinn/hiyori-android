@@ -40,6 +40,8 @@ data class VocabularyRecord(
     val learningState: Int = LearningState.NEW,
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
+    /** Optional cached AI contextual translation attached at mining time. */
+    val aiTranslation: String = "",
 )
 
 /** Pure (de)serialisation so migration and backup can be tested off-device. */
@@ -59,6 +61,7 @@ object VocabularyCodec {
         "learningState" to record.learningState,
         "createdAt" to record.createdAt,
         "updatedAt" to record.updatedAt,
+        "aiTranslation" to record.aiTranslation,
     )
 
     fun fromMap(map: Map<*, *>): VocabularyRecord? {
@@ -80,6 +83,7 @@ object VocabularyCodec {
             learningState = LearningState.clamp((map["learningState"] as? Number)?.toInt() ?: 0),
             createdAt = (map["createdAt"] as? Number)?.toLong() ?: 0,
             updatedAt = (map["updatedAt"] as? Number)?.toLong() ?: 0,
+            aiTranslation = map["aiTranslation"]?.toString().orEmpty(),
         )
     }
 
@@ -99,7 +103,8 @@ object VocabularyCodec {
                 append("\"endMs\":").append(record.endMs).append(',')
                 append("\"language\":").append(quote(record.language)).append(',')
                 append("\"learningState\":").append(record.learningState).append(',')
-                append("\"createdAt\":").append(record.createdAt)
+                append("\"createdAt\":").append(record.createdAt).append(',')
+                append("\"aiTranslation\":").append(quote(record.aiTranslation))
                 append('}')
             }
         }

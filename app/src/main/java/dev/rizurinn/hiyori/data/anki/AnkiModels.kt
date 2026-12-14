@@ -12,6 +12,9 @@ enum class AnkiField(val key: String, val defaultHeader: String, val description
     SOURCE("source", "Source", "Media title"),
     TIMESTAMP("timestamp", "Timestamp", "Cue start-end, e.g. 01:24-01:27"),
     EXTRA("extra", "Extra", "Context note (ruby / manual note)"),
+    AI_TRANSLATION("ai_translation", "AI Translation", "Contextual AI translation of the line"),
+    AUDIO("audio", "Audio", "Trimmed cue audio clip ([sound:...])"),
+    IMAGE("image", "Image", "Video frame at the cue start (<img ...>)"),
     ;
 
     companion object {
@@ -52,7 +55,16 @@ object AnkiNoteBuilder {
 
     private const val ZERO_WIDTH = "\u200B"
 
-    fun buildFields(record: VocabularyRecord, mapping: AnkiFieldMapping): Map<String, String> {
+    /** Media files already imported into AnkiDroid's collection, by stored name. */
+    data class MinedMedia(val audioFileName: String? = null, val imageFileName: String? = null) {
+        val isEmpty: Boolean get() = audioFileName.isNullOrBlank() && imageFileName.isNullOrBlank()
+    }
+
+    fun buildFields(
+        record: VocabularyRecord,
+        mapping: AnkiFieldMapping,
+        media: MinedMedia? = null,
+    ): Map<String, String> {
         val values = mapOf(
             AnkiField.WORD to record.expression,
             AnkiField.READING to record.reading,
@@ -62,6 +74,13 @@ object AnkiNoteBuilder {
             AnkiField.SOURCE to record.sourceTitle,
             AnkiField.TIMESTAMP to timestampRange(record.startMs, record.endMs),
             AnkiField.EXTRA to "",
+            AnkiField.AI_TRANSLATION to record.aiTranslation,
+            AnkiField.AUDIO to media?.audioFileName?.takeIf { it.isNotBlank() }
+                ?.let { "[sound:$it]" }
+                .orEmpty(),
+            AnkiField.IMAGE to media?.imageFileName?.takeIf { it.isNotBlank() }
+                ?.let { "<img src=\"$it\">" }
+                .orEmpty(),
         )
         return AnkiField.entries.associate { field ->
             mapping.headerFor(field) to (values[field].orEmpty().ifBlank { ZERO_WIDTH })
@@ -73,8 +92,9 @@ object AnkiNoteBuilder {
         record: VocabularyRecord,
         mapping: AnkiFieldMapping,
         noteFields: List<String>,
+        media: MinedMedia? = null,
     ): Array<String> {
-        val byHeader = buildFields(record, mapping)
+        val byHeader = buildFields(record, mapping, media)
         if (noteFields.isEmpty()) return byHeader.values.toTypedArray()
         return noteFields.map { header -> byHeader[header] ?: ZERO_WIDTH }.toTypedArray()
     }

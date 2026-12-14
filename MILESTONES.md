@@ -20,7 +20,7 @@
 | **P2** | Video-Player-First UI & 60fps Optimization | `COMPLETE` | `PASS` — 2026-12-13: gate quoted in the log entry below; `app-debug.apk` 161,893,293 bytes |
 | **P3** | Online Subtitle Search & Downloader | `COMPLETE` | `PASS` — 2026-12-13: `flutter analyze` 0 issues, `flutter test` 136/136, `flutter build aar --debug` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 133 JVM tests (0 failures, 6 skipped), lint 0 errors / 36 warnings. `app-debug.apk` 186,546,889 bytes |
 | **P4** | AI Contextual Translation & Sentence Breakdown | `COMPLETE` | `PASS` — 2026-12-14: `flutter analyze` 0 issues, `flutter test` 143/143, `flutter build aar --debug` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 141 JVM tests (0 failures, 6 skipped), lint 0 errors / 39 warnings, `app-debug.apk` 186,557,413 bytes |
-| **P5** | Rich AnkiDroid Mining (Frame + Audio) & Final QA | `NOT STARTED` | — |
+| **P5** | Rich AnkiDroid Mining (Frame + Audio) & Final QA | `COMPLETE` | `PASS` — 2026-12-14: `flutter analyze` 0 issues, `flutter test` 147/147, `flutter build aar --debug` + `--profile` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 147 JVM tests (0 failures, 6 skipped), lint 0 errors / 40 warnings, `app-debug.apk` 186,560,279 bytes |
 
 ## Phase 1: Audit, Asset Slimming & Docs Reset
 - [x] Rewrite `CLAUDE.md` for the v2.0 video-player-first / hybrid online-offline architecture (done in `0b8e2d8`).
@@ -49,9 +49,24 @@
 - [x] BYOK AI service layer (Gemini `generateContent`, OpenAI-compatible `/v1/chat/completions`) configured from Settings, with an editable **Custom Base URL** for OpenRouter / DeepSeek / Groq / local Ollama alongside Google Gemini.
 - [x] AI Explain section in the lookup sheet, cached in SQLite (`noBackupFilesDir/ai_cache.sqlite`, key `sha256(sentence|model|targetLang)`) for instant offline reuse with zero token spend.
 
-## Phase 5: Rich AnkiDroid Mining (Frame + Audio) & Final QA
-- [ ] `MediaExtractor` + `MediaMuxer` cue audio clips and `MediaMetadataRetriever` / `PixelCopy` frame snapshots, handed to AnkiDroid through `FileProvider`.
-- [ ] `Audio` and `Image` fields in the AnkiDroid mapping, then full test / lint / build gate.
+## Phase 5: Rich AnkiDroid Mining (Frame + Audio) & Final QA — `COMPLETE` (2026-12-14)
+- [x] Native media snippets (`AnkiMediaExtractor.kt`): cue audio trimmed with `MediaExtractor` + `MediaMuxer` to `.m4a` (cue range padded by 250 ms, clamped to duration, remuxed without re-encode; silent videos skip the field) and a `.jpg` frame at the cue start via `MediaMetadataRetriever`. Files live in `cacheDir/anki_media/`, pruned automatically after 7 days, and are handed to AnkiDroid through the new `FileProvider` (`${applicationId}.fileprovider`, `res/xml/file_paths.xml`, cache path only).
+- [x] `AnkiDroidApi.addMedia`: inserts into AnkiDroid's `content://com.ichi2.anki.flashcards/media` collection with a granted FileProvider URI and preferred name, returning the stored file name for `[sound:...]` / `<img src=...>`.
+- [x] `mineToAnki` in `HiyoriNativeBridge`: saves the card, extracts audio + frame from the active video, imports both, adds the note with the mapped `Audio` / `Image` / `AI Translation` fields, and degrades to the existing TSV fallback when AnkiDroid is missing or rejects the note.
+- [x] Field mapping extended to 11 keys (`AnkiField.AI_TRANSLATION`, `AUDIO`, `IMAGE` on the native side; `ai_translation`, `audio`, `image` on the Flutter side) with a "Sertakan audio + frame saat mining" toggle in Settings.
+- [x] Tests: `AnkiMediaTest` (7 JVM tests — padded/clamped/empty cue ranges, media field rendering, ordered values) and `anki_media_test.dart` (4 Flutter tests — mapping round-trip, AI translation on the wire, Settings slots, save payload).
+
+### [2026-12-14] — Phase 5: Rich AnkiDroid Mining (Frame + Audio) & Final QA
+
+- **Verification (exact order, same run, on the final tree):**
+  - `flutter analyze --no-pub` → `No issues found! (ran in 2.9s)`
+  - `flutter test` → `All tests passed!` (+147)
+  - `flutter build aar --debug` → exit 0; `flutter build aar --profile` → exit 0
+  - `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL in 20s`
+  - test-results XML → `147 tests / 0 failures / 0 errors / 6 skipped`
+  - lint → `0 errors, 40 warnings` (the `WrongConstant` flag-mismatch finding was fixed by mapping extractor sample flags to `MediaCodec` buffer flags); `app-debug.apk` → **186,560,279 bytes**
+- **v2.0 status:** Phases 1–5 complete.
+- **Not verified:** on-device mining against a real AnkiDroid install and real video codecs — no emulator/device in this sandbox. The extractor itself (MediaExtractor/MediaMuxer/MediaMetadataRetriever) runs on the device; JVM tests cover the pure range logic and field rendering, Flutter tests cover the mapping/settings wire format.
 
 ---
 

@@ -1,6 +1,8 @@
 package dev.rizurinn.hiyori.data.anki
 
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -64,6 +66,34 @@ class AnkiDroidApi(private val context: Context) {
             noteId
         }
 
+    /**
+     * Imports a media snippet through AnkiDroid's `media` collection:
+     * inserts a row with the readable FileProvider URI and a preferred name,
+     * then returns the file name Anki stored (for `[sound:...]` / `<img src=...>`).
+     */
+    fun addMedia(fileUri: Uri, preferredName: String, mimeType: String): Result<String> =
+        runCatching {
+            context.grantUriPermission(PACKAGE, fileUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try {
+                val values = ContentValues().apply {
+                    put("file_uri", fileUri.toString())
+                    put("preferred_name", preferredName)
+                    put("mime_type", mimeType)
+                }
+                val inserted = context.contentResolver.insert(MEDIA_URI, values)
+                    ?: error("AnkiDroid menolak media $preferredName")
+                context.contentResolver.query(inserted, null, null, null, null)?.use { cursor ->
+                    if (!cursor.moveToFirst()) return@runCatching preferredName
+                    val index = cursor.getColumnIndex("file_name")
+                    if (index >= 0) cursor.getString(index) ?: preferredName else preferredName
+                } ?: preferredName
+            } finally {
+                runCatching {
+                    context.revokeUriPermission(fileUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+        }
+
     private fun call(method: String, arg: String? = null, extras: Bundle? = null): Bundle? =
         context.contentResolver.call(AUTHORITY_URI, method, arg, extras)
 
@@ -75,6 +105,7 @@ class AnkiDroidApi(private val context: Context) {
         const val PERMISSION = "com.ichi2.anki.permission.READ_WRITE_DATABASE"
         const val AUTHORITY = "com.ichi2.anki.flashcards"
         val AUTHORITY_URI: Uri = Uri.parse("content://$AUTHORITY")
+        val MEDIA_URI: Uri = Uri.parse("content://$AUTHORITY/media")
         const val REQUEST_CODE = 7013
     }
 }

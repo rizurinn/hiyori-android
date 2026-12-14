@@ -49,6 +49,7 @@ class VocabularyEntry {
     this.learningState = LearningState.fresh,
     this.createdAt = 0,
     this.updatedAt = 0,
+    this.aiTranslation = '',
   });
 
   final int id;
@@ -64,6 +65,9 @@ class VocabularyEntry {
   final LearningState learningState;
   final int createdAt;
   final int updatedAt;
+
+  /// Optional cached AI contextual translation attached at mining time.
+  final String aiTranslation;
 
   bool get hasTimestamp => endMs > startMs;
 
@@ -81,6 +85,7 @@ class VocabularyEntry {
     learningState: LearningState.fromValue(map['learningState']),
     createdAt: (map['createdAt'] as num?)?.toInt() ?? 0,
     updatedAt: (map['updatedAt'] as num?)?.toInt() ?? 0,
+    aiTranslation: map['aiTranslation']?.toString() ?? '',
   );
 
   /// Payload accepted by `saveCard`: an id above zero updates in place.
@@ -96,6 +101,7 @@ class VocabularyEntry {
     'endMs': endMs,
     'language': language,
     'learningState': learningState.value,
+    'aiTranslation': aiTranslation,
   };
 
   VocabularyEntry copyWith({
@@ -118,6 +124,7 @@ class VocabularyEntry {
     learningState: learningState ?? this.learningState,
     createdAt: createdAt,
     updatedAt: updatedAt,
+    aiTranslation: aiTranslation,
   );
 }
 

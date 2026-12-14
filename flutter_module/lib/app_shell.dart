@@ -883,7 +883,8 @@ class AppState extends ChangeNotifier {
   }
 
   /// Nudges subtitle sync by [deltaMs] (the +-50 ms controls in the player).
-  Future<void> nudgeSubtitleOffset(int deltaMs) async {    final next = (subtitleOffsetMs + deltaMs).clamp(-10000, 10000);
+  Future<void> nudgeSubtitleOffset(int deltaMs) async {
+    final next = (subtitleOffsetMs + deltaMs).clamp(-10000, 10000);
     subtitleOffsetMs = next;
     activeCueNotifier.value = findActiveCueIndex(
       cues,
@@ -901,30 +902,66 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Settings toggle: include cue audio clip and frame snapshot when mining.
+  bool ankiMediaEnabled = true;
+
+  /// Result text of the last mine-to-AnkiDroid call, shown as a notice.
+  String? ankiMineNotice;
+
   Future<void> saveSelectedCard() async {
     final LookupResult? entry = selectedLookup;
     if (entry == null) return;
     final SubtitleCue? cue = currentCue;
-    await _saveVocabulary(
-      VocabularyEntry(
-        expression: entry.baseForm.isEmpty ? entry.surface : entry.baseForm,
-        reading: entry.reading,
-        pitchAccent: entry.pitchAccent,
-        meaning: entry.entries
-            .expand((group) => group.meanings)
-            .take(3)
-            .join('; '),
-        sentence: cue?.text ?? '',
-        sourceTitle: sourceTitle,
-        startMs: cue?.startMs ?? 0,
-        endMs: cue?.endMs ?? 0,
-        language: language.nativeCode,
-      ),
+    final VocabularyEntry card = VocabularyEntry(
+      expression: entry.baseForm.isEmpty ? entry.surface : entry.baseForm,
+      reading: entry.reading,
+      pitchAccent: entry.pitchAccent,
+      meaning: entry.entries
+          .expand((group) => group.meanings)
+          .take(3)
+          .join('; '),
+      sentence: cue?.text ?? '',
+      sourceTitle: sourceTitle,
+      startMs: cue?.startMs ?? 0,
+      endMs: cue?.endMs ?? 0,
+      language: language.nativeCode,
+      aiTranslation: aiExplanation?.translation ?? '',
     );
-    if (errorMessage == null) {
-      selectedLookup = null;
-      selectedToken = null;
-      notifyListeners();
+    await _saveVocabulary(card);
+    if (errorMessage != null) return;
+    selectedLookup = null;
+    selectedToken = null;
+    notifyListeners();
+    await mineCardToAnki(card);
+  }
+
+  /// Mines [card] into AnkiDroid with the current mapping: cue audio, frame
+  /// snapshot and (when present) the AI translation travel with the note.
+  Future<void> mineCardToAnki(VocabularyEntry card) async {
+    try {
+      final Map<Object?, Object?>? result = await hiyoriChannel
+          .invokeMapMethod<Object?, Object?>('mineToAnki', <String, Object?>{
+            ...card.toMap(),
+            'mapping': ankiMapping.toJson(),
+            'withMedia': ankiMediaEnabled,
+          });
+      if (result == null) return;
+      final String status = result['status']?.toString() ?? 'error';
+      ankiMineNotice = switch (status) {
+        'ready' => <String>[
+          'Kartu dikirim ke AnkiDroid',
+          if (result['audio'] != null) 'audio',
+          if (result['image'] != null) 'frame',
+        ].join(' + '),
+        'noDeck' => 'AnkiDroid: deck atau note type belum dipilih di Pengaturan.',
+        'error' =>
+          'AnkiDroid menolak kartu: ${result['error'] ?? 'tidak diketahui'}.',
+        _ => 'AnkiDroid belum siap; kartu tetap tersimpan di Hiyori.',
+      };
+      showNotice(ankiMineNotice!);
+    } on PlatformException catch (error) {
+      ankiMineNotice = error.message ?? 'Mining ke AnkiDroid gagal.';
+      showNotice(ankiMineNotice!);
     }
   }
 
@@ -4715,6 +4752,9 @@ class _AnkiSectionState extends State<_AnkiSection> {
     ('source', 'Source'),
     ('timestamp', 'Timestamp'),
     ('extra', 'Extra'),
+    ('ai_translation', 'AI Translation'),
+    ('audio', 'Audio'),
+    ('image', 'Image'),
   ];
 
   late final Map<String, TextEditingController> _controllers = {
@@ -4819,6 +4859,17 @@ class _AnkiSectionState extends State<_AnkiSection> {
               ),
             ),
           const SizedBox(height: HiyoriSpace.sm),
+          SwitchListTile(
+            key: const Key('anki-media-toggle'),
+            contentPadding: EdgeInsets.zero,
+            value: state.ankiMediaEnabled,
+            title: const Text('Sertakan audio + frame saat mining'),
+            subtitle: const Text(
+              'Potongan audio cue (.m4a) dan tangkapan frame (.jpg) ikut dikirim ke AnkiDroid.',
+            ),
+            onChanged: (bool value) =>
+                setState(() => state.ankiMediaEnabled = value),
+          ),
           DropdownButtonFormField<String>(
             key: const Key('anki-deck-picker'),
             isExpanded: true,

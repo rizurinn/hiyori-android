@@ -10,6 +10,7 @@ import dev.rizurinn.hiyori.data.CardExport
 import dev.rizurinn.hiyori.data.anki.AnkiDroidApi
 import dev.rizurinn.hiyori.data.anki.AnkiField
 import dev.rizurinn.hiyori.data.anki.AnkiFieldMapping
+import dev.rizurinn.hiyori.data.anki.AnkiMediaExtractor
 import dev.rizurinn.hiyori.data.anki.AnkiNoteBuilder
 import dev.rizurinn.hiyori.data.anki.AnkiStatus
 import dev.rizurinn.hiyori.data.vocabulary.VocabularyCodec
@@ -203,6 +204,7 @@ class HiyoriNativeBridge(
                         "vocabulary" to vocabulary.list().map(VocabularyCodec::toMap),
                     )
                 }
+                "mineToAnki" -> onIo(result) { mineToAnki(call) }
                 "vocabulary" -> onIo(result) {
                     vocabulary.list().map(VocabularyCodec::toMap)
                 }
@@ -818,6 +820,103 @@ class HiyoriNativeBridge(
      * missing or unpermissioned the caller gets a [fallback] flag plus the TSV
      * deck, so the UI can offer a share sheet instead of failing.
      */
+    /**
+     * Mines one card straight into AnkiDroid with rich media: trims the cue
+     * audio (`.m4a`) and grabs the cue-start frame (`.jpg`) from the active
+     * video, imports both through AnkiDroid's media collection, and adds the
+     * note with the configured field mapping (`Audio` / `Image` / AI fields).
+     *
+     * Degrades gracefully: a silent video skips the audio field, an undecodable
+     * frame skips the image field, and without AnkiDroid the caller still gets
+     * the TSV fallback with the same text fields.
+     */
+    private fun mineToAnki(call: MethodCall): Map<String, Any?> {
+        val record = call.toVocabularyRecord()
+        require(record.expression.isNotBlank() || record.sentence.isNotBlank()) {
+            "Kartu kosong: pilih kata atau kalimat dulu."
+        }
+        val mapping = mappingFrom(call.argument<String>("mapping"))
+        val withMedia = call.bool("withMedia") || call.argumentsMap()["withMedia"] == null
+        val extractor = AnkiMediaExtractor(activity.applicationContext)
+        extractor.pruneStale()
+
+        var audioName: String? = null
+        var imageName: String? = null
+        var audioPath: String? = null
+        var imagePath: String? = null
+        val status = anki.status()
+
+        val videoUri = externalVideoUri
+        if (status == AnkiStatus.Ready && withMedia && videoUri != null) {
+            val audio = runCatching { extractor.clipAudio(videoUri, record.startMs, record.endMs) }.getOrNull()
+            val frame = runCatching { extractor.frame(videoUri, record.startMs) }.getOrNull()
+            audioPath = audio?.path
+            imagePath = frame?.path
+            audio?.let { file ->
+                audioName = mediaUri(file)?.let { uri ->
+                    anki.addMedia(uri, file.name, "audio/mp4").getOrNull()
+                }
+            }
+            frame?.let { file ->
+                imageName = mediaUri(file)?.let { uri ->
+                    anki.addMedia(uri, file.name, "image/jpeg").getOrNull()
+                }
+            }
+        }
+
+        if (status != AnkiStatus.Ready) {
+            return mapOf(
+                "status" to ankiStatusName(),
+                "fallback" to true,
+                "deck" to tsvDeck(listOf(record), mapping),
+                "exported" to 0,
+                "audio" to audioPath,
+                "image" to imagePath,
+            )
+        }
+        val deck = anki.decks().firstOrNull { it.name == mapping.deckName }
+            ?: anki.decks().firstOrNull()
+            ?: return mapOf("status" to "noDeck", "fallback" to true, "exported" to 0)
+        val model = anki.models().firstOrNull { it.name == mapping.noteType }
+            ?: anki.models().firstOrNull()
+            ?: return mapOf("status" to "noDeck", "fallback" to true, "exported" to 0)
+        val notes = anki.fields(model.id)
+        val media = AnkiNoteBuilder.MinedMedia(audioFileName = audioName, imageFileName = imageName)
+        val values = AnkiNoteBuilder.orderedValues(record, mapping, notes, media)
+        return anki.addNote(deck.id, model.id, values).fold(
+            onSuccess = {
+                mapOf(
+                    "status" to "ready",
+                    "fallback" to false,
+                    "exported" to 1,
+                    "noteId" to it,
+                    "deckName" to deck.name,
+                    "audio" to audioName,
+                    "image" to imageName,
+                    "audioPath" to audioPath,
+                    "imagePath" to imagePath,
+                )
+            },
+            onFailure = { error ->
+                mapOf(
+                    "status" to "error",
+                    "fallback" to true,
+                    "exported" to 0,
+                    "error" to error.message,
+                    "deck" to tsvDeck(listOf(record), mapping),
+                )
+            },
+        )
+    }
+
+    private fun mediaUri(file: File): Uri? = runCatching {
+        androidx.core.content.FileProvider.getUriForFile(
+            activity.applicationContext,
+            "${activity.packageName}.fileprovider",
+            file,
+        )
+    }.getOrNull()
+
     private fun exportToAnki(call: MethodCall): Map<String, Any?> {
         val mapping = mappingFrom(call.argument<String>("mapping"))
         val ids = (call.argument<List<*>>("ids") ?: emptyList<Any?>())
@@ -997,6 +1096,7 @@ private fun MethodCall.toVocabularyRecord(): VocabularyRecord {
         endMs = long("endMs"),
         language = string("language").ifBlank { "JAPANESE" },
         learningState = (map["learningState"] as? Number)?.toInt() ?: 0,
+        aiTranslation = string("aiTranslation"),
     )
 }
 
