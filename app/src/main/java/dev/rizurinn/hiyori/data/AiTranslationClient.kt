@@ -40,6 +40,70 @@ class AiTranslationClient(
             get() = apiKey.isNotBlank() && model.isNotBlank()
     }
 
+    /**
+     * One AI platform slot in the ordered profile list. [enabled] off means the
+     * fallback chain skips it; order in the list is the priority order.
+     */
+    data class AiProfile(
+        val id: String,
+        val name: String,
+        val provider: String,
+        val apiKey: String,
+        val model: String,
+        val baseUrl: String = "",
+        val enabled: Boolean = true,
+    ) {
+        val isConfigured: Boolean
+            get() = apiKey.isNotBlank() && model.isNotBlank()
+
+        fun toConfig(targetLanguage: String): AiConfig = AiConfig(
+            provider = provider,
+            apiKey = apiKey,
+            model = model,
+            targetLanguage = targetLanguage,
+            endpoint = baseUrl,
+        )
+
+        fun toJson(): JSONObject = JSONObject()
+            .put("id", id)
+            .put("name", name)
+            .put("provider", provider)
+            .put("apiKey", apiKey)
+            .put("model", model)
+            .put("baseUrl", baseUrl)
+            .put("enabled", enabled)
+
+        fun toPayload(): Map<String, Any?> = mapOf(
+            "id" to id,
+            "name" to name,
+            "provider" to provider,
+            // The raw key stays native-only; the UI edits it through saveAiProfiles.
+            "apiKeySet" to apiKey.isNotBlank(),
+            "model" to model,
+            "baseUrl" to baseUrl,
+            "enabled" to enabled,
+        )
+
+        companion object {
+            fun fromJson(item: JSONObject): AiProfile = AiProfile(
+                id = item.optString("id").ifBlank { "p${item.optLong("id", 0L)}" },
+                name = item.optString("name").ifBlank { "Platform" },
+                provider = item.optString("provider", PROVIDER_GEMINI),
+                apiKey = item.optString("apiKey"),
+                model = item.optString("model"),
+                baseUrl = item.optString("baseUrl"),
+                enabled = item.optBoolean("enabled", true),
+            )
+        }
+    }
+
+    /** Which platform answered, plus its explanation. */
+    data class AiFallbackResult(
+        val profileName: String,
+        val explanation: AiExplanation,
+        val cached: Boolean = false,
+    )
+
     fun explain(
         config: AiConfig,
         sentence: String,
@@ -53,6 +117,100 @@ class AiTranslationClient(
             else -> throw AiClientException(CODE_BAD_RESPONSE, "Penyedia AI tidak dikenal: ${config.provider}.")
         }
         return parseExplanation(extractModelText(config.provider, raw))
+    }
+
+    /**
+     * Tries the enabled profiles in priority order and returns the first
+     * success. A failed platform (timeout, HTTP error, offline, bad JSON) falls
+     * through to the next; only when every enabled platform fails does the last
+     * error surface, carrying every attempt for diagnostics.
+     */
+    fun explainWithFallback(
+        profiles: List<AiProfile>,
+        targetLanguage: String,
+        sentence: String,
+        surface: String = "",
+        reading: String = "",
+    ): AiFallbackResult {
+        val enabled = profiles.filter { it.enabled && it.isConfigured }
+        if (enabled.isEmpty()) {
+            throw AiClientException(
+                CODE_NOT_CONFIGURED,
+                "AI belum dikonfigurasi. Tambahkan platform di Pengaturan.",
+            )
+        }
+        val attempts = mutableListOf<String>()
+        enabled.forEachIndexed { index, profile ->
+            try {
+                val explanation = explain(
+                    profile.toConfig(targetLanguage),
+                    sentence,
+                    surface,
+                    reading,
+                )
+                return AiFallbackResult(
+                    profileName = profile.name,
+                    explanation = explanation,
+                )
+            } catch (error: AiClientException) {
+                attempts += "${profile.name}: ${error.message}"
+                if (index == enabled.lastIndex) {
+                    throw AiClientException(
+                        error.code,
+                        "Semua platform AI gagal. ${attempts.joinToString("; ")}",
+                    )
+                }
+            }
+        }
+        throw AiClientException(CODE_HTTP, "Semua platform AI gagal.") // unreachable
+    }
+
+    /**
+     * Settings "Tes Respons": sends a real one-line request through one specific
+     * profile and returns status, latency and the parsed answer — or the exact
+     * error — so the user can debug a key/endpoint/model combination quickly.
+     */
+    fun testProfile(
+        profile: AiProfile,
+        targetLanguage: String,
+        testSentence: String = "猫が寝ている",
+    ): Map<String, Any?> {
+        val startedAt = System.currentTimeMillis()
+        return try {
+            val explanation = explain(
+                profile.toConfig(targetLanguage),
+                testSentence,
+                surface = "",
+                reading = "",
+            )
+            mapOf(
+                "ok" to true,
+                "httpStatus" to 200,
+                "latencyMs" to System.currentTimeMillis() - startedAt,
+                "model" to profile.model,
+                "baseUrl" to profile.baseUrl.ifBlank {
+                    if (profile.provider == PROVIDER_GEMINI) geminiBaseUrl else openAiBaseUrl
+                },
+                "translation" to explanation.translation,
+                "nuance" to explanation.nuance,
+                "grammar" to explanation.grammar,
+            )
+        } catch (error: AiClientException) {
+            mapOf(
+                "ok" to false,
+                "httpStatus" to when (error.code) {
+                    CODE_HTTP -> 0 // actual status kept in the message
+                    else -> 0
+                },
+                "latencyMs" to System.currentTimeMillis() - startedAt,
+                "model" to profile.model,
+                "baseUrl" to profile.baseUrl.ifBlank {
+                    if (profile.provider == PROVIDER_GEMINI) geminiBaseUrl else openAiBaseUrl
+                },
+                "error" to error.message,
+                "errorCode" to error.code,
+            )
+        }
     }
 
     /** Pulls the model's text out of the provider envelope before JSON parsing. */
@@ -203,6 +361,7 @@ class AiTranslationClient(
         const val CODE_HTTP = "AI_HTTP"
         const val CODE_AUTH = "AI_AUTH"
         const val CODE_BAD_RESPONSE = "AI_BAD_RESPONSE"
+        const val CODE_NOT_CONFIGURED = "AI_NOT_CONFIGURED"
 
         /** Wraps raw provider text: strip code fences, parse JSON, tolerate plain text. */
         fun parseExplanation(raw: String): AiExplanation {

@@ -10,6 +10,7 @@ class AiExplanation {
     required this.nuance,
     required this.grammar,
     required this.cached,
+    this.platform = '',
   });
 
   factory AiExplanation.fromMap(Map<Object?, Object?> map) => AiExplanation(
@@ -21,6 +22,7 @@ class AiExplanation {
                 .toList(growable: false) ??
             const <String>[],
         cached: map['cached'] == true,
+        platform: map['platform']?.toString() ?? '',
       );
 
   final String translation;
@@ -29,6 +31,9 @@ class AiExplanation {
 
   /// True when the explanation came from the offline SQLite cache.
   final bool cached;
+
+  /// Name of the AI platform that produced this answer (fallback chain).
+  final String platform;
 }
 
 /// "AI Explain" section inside the tap-to-lookup dictionary sheet.
@@ -79,6 +84,16 @@ class AiExplainSection extends StatelessWidget {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
+                if ((explanation?.platform ?? '').isNotEmpty)
+                  Tooltip(
+                    message: 'Dijawab oleh platform ini',
+                    child: Chip(
+                      label: Text(explanation!.platform,
+                          style: const TextStyle(fontSize: 11)),
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: palette.surfaceSunken,
+                    ),
+                  ),
                 if (explanation?.cached ?? false)
                   Tooltip(
                     message: 'Jawaban tersimpan; dimuat offline tanpa API.',

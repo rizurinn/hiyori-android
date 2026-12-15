@@ -222,6 +222,81 @@ class LocalStore(context: Context) {
             .apply()
     }
 
+    /**
+     * Ordered multi-platform AI profiles (Phase 6). The first enabled entry is
+     * the primary provider; `explain` falls through the rest on failure. The
+     * pre-v2.1 single-slot config is migrated automatically on first load so no
+     * user data is lost.
+     */
+    fun loadAiProfiles(): List<AiTranslationClient.AiProfile> {
+        val legacy = loadAiConfig()
+        val profilesJson = preferences.getString(KEY_AI_PROFILES, null)
+        val profiles = if (profilesJson == null) {
+            // One-time migration: keep the saved single-slot config as profile #1.
+            listOf(
+                AiTranslationClient.AiProfile(
+                    id = "legacy",
+                    name = if (legacy.model.isNotBlank()) "Sebelumnya" else "Gemini",
+                    provider = legacy.provider,
+                    apiKey = legacy.apiKey,
+                    model = legacy.model,
+                    baseUrl = legacy.endpoint,
+                    enabled = legacy.isConfigured,
+                ),
+            )
+        } else {
+            decodeAiProfiles(profilesJson)
+        }
+        val target = legacy.targetLanguage.ifBlank { "Bahasa Indonesia" }
+        // Keep the legacy getters in sync so old code paths stay correct.
+        profiles.firstOrNull { it.enabled }?.let { primary ->
+            saveAiConfig(
+                AiTranslationClient.AiConfig(
+                    provider = primary.provider,
+                    apiKey = primary.apiKey,
+                    model = primary.model,
+                    targetLanguage = target,
+                    endpoint = primary.baseUrl,
+                ),
+            )
+        }
+        return profiles
+    }
+
+    fun saveAiProfiles(profiles: List<AiTranslationClient.AiProfile>, targetLanguage: String) {
+        val array = JSONArray()
+        profiles.forEach { profile -> array.put(profile.toJson()) }
+        preferences.edit()
+            .putString(KEY_AI_PROFILES, array.toString())
+            .putString(KEY_AI_TARGET_LANGUAGE, targetLanguage.ifBlank { "Bahasa Indonesia" })
+            .apply()
+        profiles.firstOrNull { it.enabled }?.let { primary ->
+            saveAiConfig(
+                AiTranslationClient.AiConfig(
+                    provider = primary.provider,
+                    apiKey = primary.apiKey,
+                    model = primary.model,
+                    targetLanguage = targetLanguage.ifBlank { "Bahasa Indonesia" },
+                    endpoint = primary.baseUrl,
+                ),
+            )
+        }
+    }
+
+    fun loadAiTargetLanguage(): String =
+        preferences.getString(KEY_AI_TARGET_LANGUAGE, null) ?: "Bahasa Indonesia"
+
+    private fun decodeAiProfiles(json: String): List<AiTranslationClient.AiProfile> =
+        try {
+            JSONArray(json).let { array ->
+                (0 until array.length()).mapNotNull { index ->
+                    AiTranslationClient.AiProfile.fromJson(array.optJSONObject(index) ?: return@mapNotNull null)
+                }
+            }
+        } catch (error: org.json.JSONException) {
+            emptyList()
+        }
+
     private fun saveSources(sources: List<MediaSource>) {
         preferences.edit().putString(KEY_SOURCES, MediaSourceStore.encode(sources)).apply()
     }
@@ -238,6 +313,7 @@ class LocalStore(context: Context) {
         const val KEY_AI_MODEL = "ai_model"
         const val KEY_AI_TARGET_LANGUAGE = "ai_target_language"
         const val KEY_AI_ENDPOINT = "ai_endpoint"
+        const val KEY_AI_PROFILES = "ai_profiles"
         const val KEY_SUBTITLE_SCALE = "subtitle_scale"
         const val KEY_SUBTITLE_BOTTOM_PADDING = "subtitle_bottom_padding"
         const val KEY_PLAYBACK_SPEED = "playback_speed"

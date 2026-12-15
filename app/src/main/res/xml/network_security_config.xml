@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- BYOK endpoints are arbitrary user-chosen hosts (OpenRouter, DeepSeek, Groq,
+     local Ollama on http://192.168.x.x:11434, custom base URLs like
+     http://150.109.5.92:20127/v1). Android 9+ blocks cleartext HTTP by default,
+     so opt back in globally; HTTPS stays preferred whenever the host serves it. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

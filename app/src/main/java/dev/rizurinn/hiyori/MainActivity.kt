@@ -1,7 +1,9 @@
 package dev.rizurinn.hiyori
 
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Build
 import android.view.View
 import android.view.WindowInsets
@@ -17,6 +19,10 @@ import io.flutter.plugin.common.MethodChannel
  */
 class MainActivity : FlutterActivity() {
     private var nativeBridge: HiyoriNativeBridge? = null
+    private var systemChannel: MethodChannel? = null
+
+    /// Mirrors the player's playing state so auto-PiP only fires for active video.
+    private var playbackActive = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -26,13 +32,28 @@ class MainActivity : FlutterActivity() {
             initialVideoUri = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data,
         )
         nativeBridge = bridge
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SYSTEM_CHANNEL).setMethodCallHandler { call, result ->
-            when (call.method) {
-                "setFullscreen" -> {
-                    setFullscreen(call.argument<Boolean>("enabled") == true)
-                    result.success(null)
+        systemChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SYSTEM_CHANNEL).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setFullscreen" -> {
+                        applyImmersive(call.argument<Boolean>("enabled") == true)
+                        result.success(null)
+                    }
+                    "setPreferredOrientation" -> {
+                        requestedOrientation = when (call.argument<String>("mode")) {
+                            "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                            "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        }
+                        result.success(null)
+                    }
+                    "enterPipMode" -> result.success(enterPipMode())
+                    "setPlaybackActive" -> {
+                        playbackActive = call.argument<Boolean>("active") == true
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
                 }
-                else -> result.notImplemented()
             }
         }
         flutterEngine.platformViewsController.registry.registerViewFactory(
@@ -44,17 +65,39 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         nativeBridge?.dispose()
         nativeBridge = null
+        systemChannel?.setMethodCallHandler(null)
+        systemChannel = null
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SYSTEM_CHANNEL).setMethodCallHandler(null)
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
-    @Suppress("DEPRECATION")
-    private fun setFullscreen(enabled: Boolean) {
-        requestedOrientation = if (enabled) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    /** Floating-window playback; false when the device or Android version lacks PiP. */
+    private fun enterPipMode(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || isInPictureInPictureMode) return false
+        return try {
+            enterPictureInPictureMode(PictureInPictureParams.Builder().build())
+        } catch (error: IllegalStateException) {
+            false
         }
+    }
+
+    /// Home button while a video plays drops into the floating window instead of
+    /// pausing immersion.
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (playbackActive) enterPipMode()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        systemChannel?.invokeMethod(
+            "onPipModeChanged",
+            mapOf("isInPip" to isInPictureInPictureMode),
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyImmersive(enabled: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.insetsController?.apply {
                 if (enabled) {

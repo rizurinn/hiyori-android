@@ -254,9 +254,11 @@ class SubtitleWebClient(
         } catch (error: SocketTimeoutException) {
             throw SubtitleWebException(CODE_TIMEOUT, "Koneksi habis waktu saat mencari subtitle.")
         } catch (error: UnknownHostException) {
-            throw SubtitleWebException(CODE_OFFLINE, "Tidak ada koneksi internet ke penyedia subtitle.")
+            // DNS failure: either no connectivity or the ISP/DNS blocks the host —
+            // name the host so the user can tell the two apart.
+            throw SubtitleWebException(CODE_OFFLINE, "Host '${hostOf(url)}' tidak bisa dihubungi (DNS gagal). Periksa koneksi atau blokir DNS/ISP.")
         } catch (error: IOException) {
-            throw SubtitleWebException(CODE_OFFLINE, "Jaringan gagal: ${error.message ?: "kesalahan IO"}.")
+            throw SubtitleWebException(CODE_OFFLINE, "Jaringan gagal ke '${hostOf(url)}': ${error.message ?: "kesalahan IO"}.")
         } finally {
             connection.disconnect()
         }
@@ -302,6 +304,12 @@ class SubtitleWebClient(
 
     private fun urlEncode(value: String): String = java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
 
+    private fun hostOf(url: String): String = try {
+        URL(url).host
+    } catch (error: Exception) {
+        url
+    }
+
     /** Readable name of a directory link: anchor text first, else the decoded href slug. */
     private fun linkName(href: String, anchorText: String): String {
         if (anchorText.isNotBlank()) return anchorText.trim()
@@ -318,8 +326,11 @@ class SubtitleWebClient(
         const val CODE_BAD_RESPONSE = "SUBTITLE_BAD_RESPONSE"
         const val CODE_TOO_LARGE = "SUBTITLE_TOO_LARGE"
         const val USER_AGENT = "Hiyori/2.0 (Android; Japanese immersion player)"
-        const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000
-        const val DEFAULT_READ_TIMEOUT_MS = 20_000
+        // Real-device finding (Galaxy A05s): Jimaku outages used to hang the search
+        // for 30+s before falling through to Kitsunekko. Tight windows keep the
+        // fallthrough fast while still absorbing slow mobile networks.
+        const val DEFAULT_CONNECT_TIMEOUT_MS = 6_000
+        const val DEFAULT_READ_TIMEOUT_MS = 10_000
         const val MAX_DOWNLOAD_BYTES: Long = 20L * 1024 * 1024
         private const val MAX_ENTRIES_PER_SEARCH = 5
         private const val MAX_KITSUNEKKO_HITS = 40

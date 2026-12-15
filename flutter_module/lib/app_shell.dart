@@ -307,6 +307,23 @@ class PlayerSnapshot {
 class AppState extends ChangeNotifier {
   AppState() {
     hiyoriChannel.setMethodCallHandler(_onNativeCall);
+    hiyoriSystemChannel.setMethodCallHandler(_onSystemCall);
+  }
+
+  /// System-activity events (PiP changes) arrive on their own channel.
+  Future<Object?> _onSystemCall(MethodCall call) async {
+    switch (call.method) {
+      case 'onPipModeChanged':
+        final Object? args = call.arguments;
+        final bool inPip = args is Map<Object?, Object?>
+            ? args['isInPip'] == true
+            : false;
+        if (pipMode != inPip) {
+          pipMode = inPip;
+          notifyListeners();
+        }
+    }
+    return null;
   }
 
   /// Navigator access for sheet opening from the state layer (no widget
@@ -344,6 +361,13 @@ class AppState extends ChangeNotifier {
   double playerVolume = 1;
   int seekIntervalMs = 10000;
   bool fullscreenPlayer = false;
+
+  /// Player orientation preference: `portrait`, `landscape` or `auto` (Phase 6).
+  String playerOrientation = 'landscape';
+
+  /// True while the activity renders in the Android floating window (PiP).
+  bool pipMode = false;
+  bool _playbackActive = false;
   int currentCueIndex = 0;
   String? mediaUri;
   int pendingResumeMs = 0;
@@ -487,6 +511,12 @@ class AppState extends ChangeNotifier {
     pendingResumeMs = resumeMs;
     final savedSubtitle = result['subtitleUri']?.toString();
     final subtitleNameFromNative = result['subtitleName']?.toString();
+    // Persisted JSON nulls can arrive as the literal string "null" (Phase 6 fix).
+    final subtitleTitle = (subtitleNameFromNative == null ||
+            subtitleNameFromNative.isEmpty ||
+            subtitleNameFromNative.toLowerCase() == 'null')
+        ? source.subtitleTitle
+        : subtitleNameFromNative;
     final subtitleReadable = result['subtitleReadable'] != false;
     notice = resumeMs > 0
         ? 'Video dimuat. Resume di ${formatTime(resumeMs)}.'
@@ -497,7 +527,7 @@ class AppState extends ChangeNotifier {
         source: source,
         kind: RelinkKind.subtitle,
         message:
-            'Subtitle "${subtitleNameFromNative ?? source.subtitleLabel}" tidak dapat dibaca lagi. Pilih ulang file subtitle untuk item ini.',
+            'Subtitle "$subtitleTitle" tidak dapat dibaca lagi. Pilih ulang file subtitle untuk item ini.',
       );
       return;
     }
@@ -514,7 +544,7 @@ class AppState extends ChangeNotifier {
         source: source,
         kind: RelinkKind.subtitle,
         message:
-            'Subtitle "${subtitleNameFromNative ?? source.subtitleLabel}" gagal dimuat ulang. Pilih file subtitle-nya lagi.',
+            'Subtitle "$subtitleTitle" gagal dimuat ulang. Pilih file subtitle-nya lagi.',
       );
     }
   }
@@ -645,6 +675,53 @@ class AppState extends ChangeNotifier {
     } on Exception {
       // Immersive mode is cosmetic: a host without the channel (widget tests,
       // older activity) must never block playback.
+    }
+    // Immersive chrome belongs to the landscape immersion player only.
+    if (enabled) {
+      await setPreferredOrientation(playerOrientation);
+    } else {
+      await setPreferredOrientation('auto');
+    }
+  }
+
+  /// Rotates the activity (`portrait`, `landscape`, `auto`) and remembers the
+  /// choice so the next fullscreen entry re-applies it.
+  Future<void> setPreferredOrientation(String mode) async {
+    playerOrientation = mode;
+    notifyListeners();
+    try {
+      await hiyoriSystemChannel.invokeMethod<void>('setPreferredOrientation', {
+        'mode': mode,
+      });
+    } on Exception {
+      // Orientation is a hint; hosts without the channel keep the sensor.
+    }
+  }
+
+  /// Opens the Android floating window (Picture-in-Picture). Reports whether
+  /// the platform accepted it so the HUD can fall back to landscape immersion.
+  Future<bool> enterPipMode() async {
+    try {
+      final accepted =
+          await hiyoriSystemChannel.invokeMethod<bool>('enterPipMode') ?? false;
+      if (accepted) pipMode = true;
+      return accepted;
+    } on Exception {
+      return false;
+    }
+  }
+
+  /// Tells the activity whether video is actively playing, driving auto-PiP on
+  /// `onUserLeaveHint`.
+  Future<void> setPlaybackActive(bool active) async {
+    if (_playbackActive == active) return;
+    _playbackActive = active;
+    try {
+      await hiyoriSystemChannel.invokeMethod<void>('setPlaybackActive', {
+        'active': active,
+      });
+    } on Exception {
+      // Auto-PiP is an enhancement; missing channel just disables it.
     }
   }
 
@@ -881,6 +958,30 @@ class AppState extends ChangeNotifier {
       errorMessage = error.message ?? 'Konfigurasi AI gagal disimpan.';
     }
   }
+
+  /// Ordered multi-platform AI profiles (Phase 6); null when unavailable.
+  Future<Map<Object?, Object?>?> loadAiProfiles() => hiyoriChannel
+      .invokeMethod<Object?>('aiProfiles')
+      .then((value) => value as Map<Object?, Object?>?)
+      .catchError((Object error) => null);
+
+  /// Persists profiles + target language; returns the saved payload.
+  Future<Map<Object?, Object?>?> saveAiProfiles(
+    List<Map<Object?, Object?>> profiles,
+    String targetLanguage,
+  ) =>
+      hiyoriChannel
+          .invokeMapMethod<Object?, Object?>('saveAiProfiles', <Object?, Object?>{
+        'profiles': profiles,
+        'targetLanguage': targetLanguage,
+      })
+          .catchError((Object error) => null);
+
+  /// "Tes Respons": real request against one platform profile.
+  Future<Map<Object?, Object?>?> testAiProfile(Map<Object?, Object?> profile) =>
+      hiyoriChannel
+          .invokeMapMethod<Object?, Object?>('testAiProfile', profile)
+          .catchError((Object error) => null);
 
   /// Nudges subtitle sync by [deltaMs] (the +-50 ms controls in the player).
   Future<void> nudgeSubtitleOffset(int deltaMs) async {
@@ -2013,6 +2114,9 @@ class _PlayerCardState extends State<PlayerCard> {
     isPlayingNotifier.value = isPlaying;
     hud.setPlaying(isPlaying);
     liveSpeed.value = speed;
+    // Drives Android auto-PiP: only actively playing video drops to the
+    // floating window when the user leaves the app.
+    widget.state.setPlaybackActive(isPlaying);
   }
 
   Future<void> togglePlayback() async {
@@ -2684,6 +2788,28 @@ class _PlayerCardState extends State<PlayerCard> {
       widget.state.selectedToken != null &&
       (widget.state.lookupLoading || widget.state.selectedLookup != null);
 
+  /// Bare video surface without HUD chrome — used by the floating window (PiP)
+  /// and the portrait top viewport, where full controls must stay hidden.
+  Widget _videoSurfaceOnly() {
+    final uri = widget.state.mediaUri;
+    if (uri == null) {
+      return Container(
+        color: Colors.black,
+        alignment: Alignment.center,
+        child: const Text(
+          'Open a local video to start immersion.',
+          style: TextStyle(color: _muted),
+        ),
+      );
+    }
+    return AndroidView(
+      viewType: 'dev.rizurinn.hiyori/player',
+      onPlatformViewCreated: _attachController,
+      creationParams: {'uri': uri},
+      creationParamsCodec: const StandardMessageCodec(),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final uri = widget.state.mediaUri;
@@ -2947,6 +3073,45 @@ class _PlayerCardState extends State<PlayerCard> {
                     onPressed: _toggleControlsLock,
                     icon: const Icon(Icons.lock_open),
                   ),
+                if (widget.fullscreen)
+                  IconButton(
+                    key: const Key('player-rotate'),
+                    tooltip: widget.state.playerOrientation == 'landscape'
+                        ? 'Mode potret'
+                        : 'Mode lanskap',
+                    onPressed: activeController == null
+                        ? null
+                        : () => widget.state.setPreferredOrientation(
+                            widget.state.playerOrientation == 'landscape'
+                                ? 'portrait'
+                                : 'landscape',
+                          ),
+                    icon: Icon(
+                      widget.state.playerOrientation == 'landscape'
+                          ? Icons.screen_rotation_alt
+                          : Icons.stay_current_portrait,
+                    ),
+                  ),
+                if (widget.fullscreen)
+                  IconButton(
+                    key: const Key('player-pip'),
+                    tooltip: 'Jendela mengambang',
+                    onPressed: activeController == null
+                        ? null
+                        : () async {
+                            final accepted = await widget.state.enterPipMode();
+                            if (!accepted && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Jendela mengambang tidak didukung perangkat ini.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                    icon: const Icon(Icons.picture_in_picture_alt),
+                  ),
                 IconButton(
                   tooltip: widget.fullscreen
                       ? 'Keluar layar penuh'
@@ -2983,6 +3148,68 @@ class _PlayerCardState extends State<PlayerCard> {
     );
 
     if (widget.fullscreen) {
+      final Size screen = MediaQuery.sizeOf(context);
+      // Android floating window: no HUD chrome, video + compact active line.
+      if (widget.state.pipMode) {
+        return ColoredBox(
+          color: Colors.black,
+          child: Column(
+            children: [
+              Expanded(child: _videoSurfaceOnly()),
+              if (activeCue != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                  child: Text(
+                    activeCue.text,
+                    textAlign: TextAlign.center,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                  ),
+                ),
+            ],
+          ),
+        );
+      }
+      // Portrait immersion: 16:9 viewport pinned on top, transcript stacked
+      // below so the dictionary sheet never covers the video.
+      if (widget.state.playerOrientation == 'portrait') {
+        return DictionarySheetHost(
+          open: sheetOpen,
+          onDismiss: () => widget.state.closeDictionary(),
+          onExtentChanged: widget.state.updateSheetExtent,
+          panel: DictionaryPanel(
+            result: widget.state.selectedLookup,
+            loading: widget.state.lookupLoading,
+            showFurigana: widget.state.furiganaVisible,
+            showPitch: widget.state.pitchVisible,
+            onMine: widget.state.saveSelectedCard,
+            onClose: () => widget.state.closeDictionary(),
+            aiSection: _aiSection(),
+          ),
+          child: ColoredBox(
+            color: Colors.black,
+            child: SafeArea(
+              child: Column(
+                children: [
+                  AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: _videoSurfaceOnly(),
+                  ),
+                  Expanded(
+                    child: Container(
+                      color: Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: playerAndControls,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+      // Landscape immersion: video fills the screen, controls overlay it.
       return DictionarySheetHost(
         open: sheetOpen,
         onDismiss: () => widget.state.closeDictionary(),
@@ -2997,7 +3224,7 @@ class _PlayerCardState extends State<PlayerCard> {
           aiSection: _aiSection(),
         ),
         child: SizedBox(
-          height: MediaQuery.sizeOf(context).height,
+          height: screen.height,
           child: ColoredBox(
             color: Colors.black,
             child: Padding(
@@ -4244,8 +4471,11 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
 }
 
 
-/// Settings card for the BYOK AI assistant (Phase 4): provider, API key,
-/// model, optional custom endpoint, and the explanation target language.
+/// Settings card for the multi-platform BYOK AI assistant (Phase 6): an ordered
+/// profile list with per-platform enable/disable, priority reorder, edit, live
+/// "Tes Respons" requests, and a save confirmation popup with the priority
+/// summary. The pre-Phase-6 single-slot config migrates into profile #1
+/// natively, so this list is never empty.
 class AiSettingsCard extends StatefulWidget {
   const AiSettingsCard({super.key, required this.state});
 
@@ -4255,14 +4485,54 @@ class AiSettingsCard extends StatefulWidget {
   State<AiSettingsCard> createState() => _AiSettingsCardState();
 }
 
+class _AiProfileRow {
+  _AiProfileRow({
+    required this.id,
+    required this.name,
+    required this.provider,
+    required this.apiKey,
+    required this.model,
+    required this.baseUrl,
+    required this.enabled,
+    required this.apiKeySet,
+  });
+
+  factory _AiProfileRow.fromMap(Map<Object?, Object?> map) => _AiProfileRow(
+        id: map['id']?.toString() ?? '',
+        name: map['name']?.toString() ?? 'Platform',
+        provider: map['provider']?.toString() ?? 'gemini',
+        apiKey: '',
+        model: map['model']?.toString() ?? '',
+        baseUrl: map['baseUrl']?.toString() ?? '',
+        enabled: map['enabled'] != false,
+        apiKeySet: map['apiKeySet'] == true,
+      );
+
+  String id;
+  String name;
+  String provider;
+  String apiKey;
+  String model;
+  String baseUrl;
+  bool enabled;
+  bool apiKeySet;
+
+  Map<Object?, Object?> toSaveMap() => <Object?, Object?>{
+        'id': id,
+        'name': name,
+        'provider': provider,
+        'apiKey': apiKey,
+        'model': model,
+        'baseUrl': baseUrl,
+        'enabled': enabled,
+      };
+}
+
 class _AiSettingsCardState extends State<AiSettingsCard> {
-  final TextEditingController _apiKey = TextEditingController();
-  final TextEditingController _model = TextEditingController();
-  final TextEditingController _endpoint = TextEditingController();
   final TextEditingController _targetLanguage = TextEditingController(
     text: 'Bahasa Indonesia',
   );
-  String _provider = 'gemini';
+  List<_AiProfileRow> _profiles = <_AiProfileRow>[];
   bool _loaded = false;
 
   @override
@@ -4272,98 +4542,448 @@ class _AiSettingsCardState extends State<AiSettingsCard> {
   }
 
   Future<void> _load() async {
-    final Map<Object?, Object?>? config = await widget.state.loadAiConfig();
-    if (!mounted || config == null) return;
+    final Map<Object?, Object?>? payload = await widget.state.loadAiProfiles();
+    if (!mounted) return;
+    final List<Object?>? raw = payload?['profiles'] as List<Object?>?;
     setState(() {
-      _provider = config['provider']?.toString() ?? 'gemini';
-      _model.text = config['model']?.toString() ?? '';
-      _endpoint.text = config['endpoint']?.toString() ?? '';
+      _profiles = (raw ?? <Object?>[])
+          .whereType<Map<Object?, Object?>>()
+          .map(_AiProfileRow.fromMap)
+          .toList();
       _targetLanguage.text =
-          config['targetLanguage']?.toString() ?? 'Bahasa Indonesia';
+          payload?['targetLanguage']?.toString() ?? 'Bahasa Indonesia';
       _loaded = true;
     });
   }
 
   @override
   void dispose() {
-    _apiKey.dispose();
-    _model.dispose();
-    _endpoint.dispose();
     _targetLanguage.dispose();
     super.dispose();
+  }
+
+  List<Map<Object?, Object?>> get _saveMaps =>
+      _profiles.map((_AiProfileRow p) => p.toSaveMap()).toList();
+
+  Future<void> _save() async {
+    for (int index = 0; index < _profiles.length; index++) {
+      final _AiProfileRow profile = _profiles[index];
+      if (!profile.enabled) continue;
+      if (profile.model.trim().isEmpty ||
+          (profile.apiKey.trim().isEmpty && !profile.apiKeySet)) {
+        await _showDialog(
+          key: 'ai-validation-error',
+          title: 'Data belum lengkap',
+          body: 'Platform "${profile.name}" butuh API key dan model sebelum '
+              'bisa diaktifkan.',
+        );
+        return;
+      }
+    }
+    final Map<Object?, Object?>? saved = await widget.state.saveAiProfiles(
+      _saveMaps,
+      _targetLanguage.text.trim(),
+    );
+    if (!mounted) return;
+    final List<String> priority = (saved?['profiles'] as List<Object?>? ?? <Object?>[])
+        .whereType<Map<Object?, Object?>>()
+        .where((Map<Object?, Object?> p) => p['enabled'] == true)
+        .map((Map<Object?, Object?> p) => p['name']?.toString() ?? '?')
+        .toList();
+    await _showDialog(
+      key: 'ai-save-confirm',
+      title: 'Pengaturan AI berhasil disimpan',
+      body: priority.isEmpty
+          ? 'Tidak ada platform aktif — explain akan memakai cache offline saja.'
+          : 'Urutan prioritas: ${priority.asMap().entries.map((MapEntry<int, String> e) => '${e.key + 1}. ${e.value}').join('  →  ')}',
+    );
+    await _load();
+  }
+
+  Future<void> _showDialog({
+    required String key,
+    required String title,
+    required String body,
+  }) =>
+      showDialog<void>(
+        context: context,
+        builder: (BuildContext dialogContext) => AlertDialog(
+          key: Key(key),
+          title: Text(title),
+          content: Text(body),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+
+  Future<void> _openEditor({int? index}) async {
+    final _AiProfileRow? existing = index == null ? null : _profiles[index];
+    final _AiProfileRow? result = await showModalBottomSheet<_AiProfileRow>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext sheetContext) => _AiPlatformEditorSheet(
+        initial: existing,
+        targetLanguage: _targetLanguage.text.trim(),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      if (index == null) {
+        _profiles.add(result);
+      } else {
+        _profiles[index] = result;
+      }
+    });
+  }
+
+  Future<void> _test(int index) async {
+    final _AiProfileRow profile = _profiles[index];
+    final Map<Object?, Object?>? result = await widget.state.testAiProfile(
+      profile.toSaveMap(),
+    );
+    if (!mounted || result == null) return;
+    final bool ok = result['ok'] == true;
+    await _showDialog(
+      key: 'ai-test-result',
+      title: ok ? 'Tes Respons berhasil' : 'Tes Respons gagal',
+      body: 'HTTP ${result['httpStatus'] ?? '?'} · ${result['latencyMs'] ?? '?'} ms\n'
+          'Model: ${result['model'] ?? '?'}\n'
+          'Endpoint: ${result['baseUrl'] ?? '?'}\n\n'
+          '${ok ? 'Terjemahan: ${result['translation'] ?? '-'}' : 'Error: ${result['error'] ?? 'tidak diketahui'}'}',
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return SectionCard(
-      title: 'AI Explain (BYOK)',
+      title: 'AI Explain (multi-platform)',
+      child: _loaded
+          ? Column(
+              key: const Key('ai-profiles-list'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                TextField(
+                  key: const Key('ai-target-language'),
+                  controller: _targetLanguage,
+                  decoration: const InputDecoration(
+                    labelText: 'Bahasa tujuan',
+                    helperText:
+                        'Semua platform memakai bahasa ini untuk terjemahan.',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                for (int index = 0; index < _profiles.length; index++)
+                  _profileTile(index),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const Key('ai-add-platform'),
+                  onPressed: () => _openEditor(),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Tambah platform'),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  key: const Key('ai-save'),
+                  onPressed: _save,
+                  icon: const Icon(Icons.save_outlined, size: 18),
+                  label: const Text('Simpan AI'),
+                ),
+              ],
+            )
+          : const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+    );
+  }
+
+  Widget _profileTile(int index) {
+    final _AiProfileRow profile = _profiles[index];
+    return Container(
+      key: Key('ai-profile-$index'),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment<String>(value: 'gemini', label: Text('Gemini')),
-              ButtonSegment<String>(value: 'openai', label: Text('OpenAI')),
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '${index + 1}. ${profile.name}',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              Text(
+                profile.provider == 'gemini' ? 'Gemini' : 'OpenAI',
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+              const SizedBox(width: 8),
+              Switch(
+                key: Key('ai-enabled-$index'),
+                value: profile.enabled,
+                onChanged: (bool value) =>
+                    setState(() => _profiles[index].enabled = value),
+              ),
             ],
-            selected: <String>{_provider},
-            showSelectedIcon: false,
-            onSelectionChanged: (Set<String> selection) =>
-                setState(() => _provider = selection.first),
           ),
-          const SizedBox(height: 8),
-          TextField(
-            key: const Key('ai-api-key'),
-            controller: _apiKey,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'API key',
-              helperText: 'Disimpan di perangkat, tidak pernah dikirim ke mana pun selain penyedia.',
-            ),
+          Text(
+            '${profile.model.isEmpty ? 'model belum diisi' : profile.model}'
+            '${profile.apiKeySet || profile.apiKey.isNotEmpty ? '' : ' · API key kosong'}',
+            style: Theme.of(context).textTheme.bodySmall,
           ),
-          const SizedBox(height: 8),
-          TextField(
-            key: const Key('ai-model'),
-            controller: _model,
-            decoration: InputDecoration(
-              labelText: 'Model',
-              hintText: _provider == 'gemini'
-                  ? 'gemini-2.0-flash'
-                  : 'gpt-4o-mini atau model kompatibel',
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            key: const Key('ai-endpoint'),
-            controller: _endpoint,
-            decoration: InputDecoration(
-              labelText: 'Custom Base URL (opsional)',
-              hintText: _provider == 'gemini'
-                  ? 'https://generativelanguage.googleapis.com/v1beta/models/…:generateContent'
-                  : 'https://…/v1/chat/completions (OpenRouter, DeepSeek, Groq, Ollama…)',
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            key: const Key('ai-target-language'),
-            controller: _targetLanguage,
-            decoration: const InputDecoration(labelText: 'Bahasa tujuan'),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            key: const Key('ai-save'),
-            onPressed: _loaded
-                ? () => widget.state.saveAiConfig(<Object?, Object?>{
-                    'provider': _provider,
-                    'apiKey': _apiKey.text.trim(),
-                    'model': _model.text.trim(),
-                    'targetLanguage': _targetLanguage.text.trim(),
-                    'endpoint': _endpoint.text.trim(),
-                  })
-                : null,
-            icon: const Icon(Icons.save_outlined, size: 18),
-            label: const Text('Simpan AI'),
+          Row(
+            children: <Widget>[
+              IconButton(
+                key: Key('ai-up-$index'),
+                tooltip: 'Naikkan prioritas',
+                icon: const Icon(Icons.arrow_upward, size: 18),
+                onPressed: index == 0
+                    ? null
+                    : () => setState(() {
+                          final _AiProfileRow moved = _profiles.removeAt(index);
+                          _profiles.insert(index - 1, moved);
+                        }),
+              ),
+              IconButton(
+                key: Key('ai-down-$index'),
+                tooltip: 'Turunkan prioritas',
+                icon: const Icon(Icons.arrow_downward, size: 18),
+                onPressed: index == _profiles.length - 1
+                    ? null
+                    : () => setState(() {
+                          final _AiProfileRow moved = _profiles.removeAt(index);
+                          _profiles.insert(index + 1, moved);
+                        }),
+              ),
+              IconButton(
+                key: Key('ai-test-$index'),
+                tooltip: 'Tes Respons',
+                icon: const Icon(Icons.bolt, size: 18),
+                onPressed: () => _test(index),
+              ),
+              IconButton(
+                key: Key('ai-edit-$index'),
+                tooltip: 'Edit',
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                onPressed: () => _openEditor(index: index),
+              ),
+              IconButton(
+                key: Key('ai-delete-$index'),
+                tooltip: 'Hapus',
+                icon: const Icon(Icons.delete_outline, size: 18),
+                onPressed: () => setState(() => _profiles.removeAt(index)),
+              ),
+            ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Add/edit modal for one AI platform profile, with its own Tes Respons button
+/// so a new key/endpoint/model combination can be verified before saving.
+class _AiPlatformEditorSheet extends StatefulWidget {
+  const _AiPlatformEditorSheet({
+    this.initial,
+    required this.targetLanguage,
+  });
+
+  final _AiProfileRow? initial;
+  final String targetLanguage;
+
+  @override
+  State<_AiPlatformEditorSheet> createState() => _AiPlatformEditorSheetState();
+}
+
+class _AiPlatformEditorSheetState extends State<_AiPlatformEditorSheet> {
+  late final TextEditingController _name =
+      TextEditingController(text: widget.initial?.name ?? '');
+  late final TextEditingController _apiKey =
+      TextEditingController(text: widget.initial?.apiKey ?? '');
+  late final TextEditingController _model =
+      TextEditingController(text: widget.initial?.model ?? '');
+  late final TextEditingController _baseUrl =
+      TextEditingController(text: widget.initial?.baseUrl ?? '');
+  late String _provider = widget.initial?.provider ?? 'gemini';
+  bool _testing = false;
+
+  AppState get _state =>
+      (context.findAncestorStateOfType<_AiSettingsCardState>())!.widget.state;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _apiKey.dispose();
+    _model.dispose();
+    _baseUrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _test() async {
+    setState(() => _testing = true);
+    final Map<Object?, Object?>? result = await _state.testAiProfile(
+      <Object?, Object?>{
+        'id': widget.initial?.id ?? 'editor',
+        'name': _name.text.trim(),
+        'provider': _provider,
+        'apiKey': _apiKey.text.trim(),
+        'model': _model.text.trim(),
+        'baseUrl': _baseUrl.text.trim(),
+        'enabled': true,
+      },
+    );
+    if (!mounted) return;
+    setState(() => _testing = false);
+    if (result == null) return;
+    final bool ok = result['ok'] == true;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        key: const Key('ai-test-result'),
+        title: Text(ok ? 'Tes Respons berhasil' : 'Tes Respons gagal'),
+        content: Text(
+          'HTTP ${result['httpStatus'] ?? '?'} · ${result['latencyMs'] ?? '?'} ms\n'
+          'Model: ${result['model'] ?? '?'}\n'
+          'Endpoint: ${result['baseUrl'] ?? '?'}\n\n'
+          '${ok ? 'Terjemahan: ${result['translation'] ?? '-'}' : 'Error: ${result['error'] ?? 'tidak diketahui'}'}',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        20,
+        20,
+        20 + MediaQuery.viewInsetsOf(context).bottom,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          key: const Key('ai-platform-editor'),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              widget.initial == null ? 'Tambah platform' : 'Edit platform',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('ai-platform-name'),
+              controller: _name,
+              decoration: const InputDecoration(
+                labelText: 'Nama platform',
+                hintText: 'mis. Gemini Flash / OpenRouter',
+              ),
+            ),
+            const SizedBox(height: 8),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment<String>(value: 'gemini', label: Text('Gemini')),
+                ButtonSegment<String>(value: 'openai', label: Text('OpenAI')),
+              ],
+              selected: <String>{_provider},
+              showSelectedIcon: false,
+              onSelectionChanged: (Set<String> selection) =>
+                  setState(() => _provider = selection.first),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('ai-api-key'),
+              controller: _apiKey,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: 'API key',
+                helperText: widget.initial?.apiKeySet == true
+                    ? 'Kosongkan untuk memakai key yang sudah tersimpan.'
+                    : 'Disimpan di perangkat, hanya dikirim ke penyedia ini.',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('ai-model'),
+              controller: _model,
+              decoration: InputDecoration(
+                labelText: 'Model',
+                hintText: _provider == 'gemini'
+                    ? 'gemini-2.0-flash'
+                    : 'gpt-4o-mini atau model kompatibel',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('ai-endpoint'),
+              controller: _baseUrl,
+              decoration: InputDecoration(
+                labelText: 'Custom Base URL (opsional)',
+                hintText: _provider == 'gemini'
+                    ? 'https://generativelanguage.googleapis.com'
+                    : 'https://…/v1 (OpenRouter, DeepSeek, Groq, Ollama…)',
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                OutlinedButton.icon(
+                  key: const Key('ai-editor-test'),
+                  onPressed: _testing ? null : _test,
+                  icon: _testing
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.bolt, size: 18),
+                  label: const Text('Tes Respons'),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Batal'),
+                ),
+                FilledButton(
+                  key: const Key('ai-editor-save'),
+                  onPressed: () {
+                    if (_model.text.trim().isEmpty) return;
+                    Navigator.of(context).pop(_AiProfileRow(
+                      id: widget.initial?.id ?? '',
+                      name: _name.text.trim().isEmpty
+                          ? (_provider == 'gemini' ? 'Gemini' : 'OpenAI')
+                          : _name.text.trim(),
+                      provider: _provider,
+                      apiKey: _apiKey.text.trim(),
+                      model: _model.text.trim(),
+                      baseUrl: _baseUrl.text.trim(),
+                      enabled: widget.initial?.enabled ?? true,
+                      apiKeySet: widget.initial?.apiKeySet == true ||
+                          _apiKey.text.trim().isNotEmpty,
+                    ));
+                  },
+                  child: const Text('Selesai'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -4374,12 +4994,15 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Phase 6 (Galaxy A05s scroll lag): build lazily and repaint per card so a
+    // slider drag inside one section never repaints the whole settings tree.
+    Widget card(Widget child) => RepaintBoundary(child: child);
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
         const PageHeader(eyebrow: 'Settings', title: 'Hybrid controls'),
         const SizedBox(height: 18),
-        SectionCard(
+        card(SectionCard(
           title: 'Tema',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -4411,9 +5034,9 @@ class SettingsPage extends StatelessWidget {
               ),
             ],
           ),
-        ),
+        )),
         const SizedBox(height: 12),
-        SectionCard(
+        card(SectionCard(
           title: 'Playback',
           child: SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -4424,9 +5047,9 @@ class SettingsPage extends StatelessWidget {
             value: state.pauseOnLookup,
             onChanged: state.setPauseOnLookup,
           ),
-        ),
+        )),
         const SizedBox(height: 12),
-        SectionCard(
+        card(SectionCard(
           title: 'Tampilan subtitle',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -4514,31 +5137,23 @@ class SettingsPage extends StatelessWidget {
               ),
             ],
           ),
-        ),
+        )),
         const SizedBox(height: 12),
-        _ReaderSection(state: state),
+        card(_ReaderSection(state: state)),
         const SizedBox(height: 12),
-        _DictionarySection(state: state),
+        card(_DictionarySection(state: state)),
         const SizedBox(height: 12),
-        _AnkiSection(state: state),
+        card(_AnkiSection(state: state)),
         const SizedBox(height: 12),
-        SectionCard(
+        card(SectionCard(
           title: 'Player gestures',
           child: Text(
-            'Ketuk video untuk menampilkan kontrol. Ketuk dua kali sisi kiri/kanan untuk mundur atau maju ${state.seekIntervalMs ~/ 1000} detik. Fullscreen mengunci tampilan landscape sampai ditutup.',
+            'Ketuk video untuk menampilkan kontrol. Ketuk dua kali sisi kiri/kanan untuk mundur atau maju ${state.seekIntervalMs ~/ 1000} detik. Gunakan tombol rotasi untuk mode potret/lanskap dan tombol jendela mengambang untuk PiP.',
             style: const TextStyle(color: _muted),
           ),
-        ),
+        )),
         const SizedBox(height: 12),
-        LanguageSelector(state: state),
-        const SizedBox(height: 12),
-        const SectionCard(
-          title: 'Local-first alpha',
-          child: Text(
-            'Video, subtitle, kartu, dan progress diproses di perangkat. Pencarian subtitle hanya membuka situs pilihan di browser, tanpa mengunduh atau mendistribusikan ulang berkas.',
-            style: TextStyle(color: _muted),
-          ),
-        ),
+        card(LanguageSelector(state: state)),
         const SizedBox(height: 12),
         AiSettingsCard(state: state),
       ],

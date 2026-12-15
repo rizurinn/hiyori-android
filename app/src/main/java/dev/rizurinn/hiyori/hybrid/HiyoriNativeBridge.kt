@@ -117,6 +117,9 @@ class HiyoriNativeBridge(
                     result.success(null)
                 }
                 "explainSentence" -> onIo(result) { explainSentence(call) }
+                "aiProfiles" -> onIo(result) { loadAiProfiles() }
+                "saveAiProfiles" -> onIo(result) { saveAiProfiles(call) }
+                "testAiProfile" -> onIo(result) { testAiProfile(call) }
                 "aiConfig" -> onIo(result) {
                     val config = store.loadAiConfig()
                     mapOf(
@@ -633,32 +636,90 @@ class HiyoriNativeBridge(
         get() = aiCacheStore ?: AiCacheDb.open(activity.applicationContext).also { aiCacheStore = it }
     private val aiClient = AiTranslationClient()
 
-    /** Cached-first sentence explanation: a hit answers offline with zero API spend. */
+    /** Cached-first sentence explanation with multi-platform fallback (Phase 6):
+     * a cache hit answers offline with zero API spend; a miss walks the enabled
+     * platforms in priority order until one answers.
+     */
     private fun explainSentence(call: MethodCall): Map<String, Any?> {
-        val config = store.loadAiConfig()
-        if (!config.isConfigured) {
-            throw IllegalStateException("AI belum dikonfigurasi. Tambahkan API key di Pengaturan.")
+        val profiles = store.loadAiProfiles()
+        val targetLanguage = store.loadAiTargetLanguage()
+        if (profiles.none { it.enabled && it.isConfigured }) {
+            throw IllegalStateException("AI belum dikonfigurasi. Tambahkan platform di Pengaturan.")
         }
         val sentence = call.string("sentence")
         val surface = call.string("surface")
         val reading = call.string("reading")
-        val key = AiCacheDb.cacheKey(sentence, config.model, config.targetLanguage)
+        val primary = profiles.first { it.enabled && it.isConfigured }
+        val key = AiCacheDb.cacheKey(sentence, primary.model, targetLanguage)
         aiCache.get(key)?.let { hit ->
             return mapOf(
                 "cached" to true,
+                "platform" to primary.name,
                 "translation" to hit.translation,
                 "nuance" to hit.nuance,
                 "grammar" to hit.grammar,
             )
         }
-        val explanation = aiClient.explain(config, sentence, surface, reading)
-        aiCache.put(key, explanation)
+        val result = aiClient.explainWithFallback(
+            profiles,
+            targetLanguage,
+            sentence,
+            surface,
+            reading,
+        )
+        aiCache.put(key, result.explanation)
         return mapOf(
             "cached" to false,
-            "translation" to explanation.translation,
-            "nuance" to explanation.nuance,
-            "grammar" to explanation.grammar,
+            "platform" to result.profileName,
+            "translation" to result.explanation.translation,
+            "nuance" to result.explanation.nuance,
+            "grammar" to result.explanation.grammar,
         )
+    }
+
+    private fun loadAiProfiles(): Map<String, Any?> = mapOf(
+        "profiles" to store.loadAiProfiles().map(AiTranslationClient.AiProfile::toPayload),
+        "targetLanguage" to store.loadAiTargetLanguage(),
+    )
+
+    private fun saveAiProfiles(call: MethodCall): Map<String, Any?> {
+        val args = call.argumentsMap()
+        val incoming = (args["profiles"] as? List<*>) ?: emptyList<Any>()
+        val profiles = incoming.mapNotNull { item ->
+            (item as? Map<*, *>)?.let { map ->
+                AiTranslationClient.AiProfile(
+                    id = map["id"]?.toString()?.takeIf { it.isNotBlank() }
+                        ?: "p${System.nanoTime()}",
+                    name = map["name"]?.toString()?.trim()?.ifBlank { "Platform" } ?: "Platform",
+                    provider = map["provider"]?.toString() ?: AiTranslationClient.PROVIDER_GEMINI,
+                    apiKey = map["apiKey"]?.toString().orEmpty(),
+                    model = map["model"]?.toString()?.trim().orEmpty(),
+                    baseUrl = map["baseUrl"]?.toString()?.trim().orEmpty(),
+                    enabled = map["enabled"] != false,
+                )
+            }
+        }
+        val targetLanguage = args["targetLanguage"]?.toString()?.ifBlank { "Bahasa Indonesia" }
+            ?: "Bahasa Indonesia"
+        require(profiles.isNotEmpty()) { "Minimal satu platform AI harus ada." }
+        store.saveAiProfiles(profiles, targetLanguage)
+        return loadAiProfiles()
+    }
+
+    /** Real "Tes Respons" request against one profile, on the IO executor. */
+    private fun testAiProfile(call: MethodCall): Map<String, Any?> {
+        val args = call.argumentsMap()
+        val profile = AiTranslationClient.AiProfile(
+            id = args["id"]?.toString().orEmpty().ifBlank { "test" },
+            name = args["name"]?.toString()?.ifBlank { "Tes" } ?: "Tes",
+            provider = args["provider"]?.toString() ?: AiTranslationClient.PROVIDER_GEMINI,
+            apiKey = args["apiKey"]?.toString().orEmpty(),
+            model = args["model"]?.toString()?.trim().orEmpty(),
+            baseUrl = args["baseUrl"]?.toString()?.trim().orEmpty(),
+            enabled = true,
+        )
+        require(profile.isConfigured) { "Isi API key dan model terlebih dahulu." }
+        return aiClient.testProfile(profile, store.loadAiTargetLanguage())
     }
 
     /** Browser fallback for sources without a usable REST or directory API. */

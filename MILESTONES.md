@@ -7,7 +7,7 @@
 
 ---
 
-# v2.0 Overhaul Roadmap (Phase 1 – Phase 5)
+# v2.0 Overhaul Roadmap (Phase 1 – Phase 6)
 
 > **v2.0 direction:** video-player-first, hybrid online/offline. `INTERNET` is allowed again, heavy
 > dictionary blobs leave the APK in favour of on-demand download / import, subtitles can be fetched
@@ -21,6 +21,7 @@
 | **P3** | Online Subtitle Search & Downloader | `COMPLETE` | `PASS` — 2026-12-13: `flutter analyze` 0 issues, `flutter test` 136/136, `flutter build aar --debug` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 133 JVM tests (0 failures, 6 skipped), lint 0 errors / 36 warnings. `app-debug.apk` 186,546,889 bytes |
 | **P4** | AI Contextual Translation & Sentence Breakdown | `COMPLETE` | `PASS` — 2026-12-14: `flutter analyze` 0 issues, `flutter test` 143/143, `flutter build aar --debug` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 141 JVM tests (0 failures, 6 skipped), lint 0 errors / 39 warnings, `app-debug.apk` 186,557,413 bytes |
 | **P5** | Rich AnkiDroid Mining (Frame + Audio) & Final QA | `COMPLETE` | `PASS` — 2026-12-14: `flutter analyze` 0 issues, `flutter test` 147/147, `flutter build aar --debug` + `--profile` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 147 JVM tests (0 failures, 6 skipped), lint 0 errors / 40 warnings, `app-debug.apk` 186,560,279 bytes |
+| **P6** | Network Fix, Portrait/Landscape/PiP Player, Smooth Settings & Multi-Platform AI | `COMPLETE` | `PASS` — 2026-12-15: verification gate + APK size recorded in the Phase 6 log entry below |
 
 ## Phase 1: Audit, Asset Slimming & Docs Reset
 - [x] Rewrite `CLAUDE.md` for the v2.0 video-player-first / hybrid online-offline architecture (done in `0b8e2d8`).
@@ -55,6 +56,29 @@
 - [x] `mineToAnki` in `HiyoriNativeBridge`: saves the card, extracts audio + frame from the active video, imports both, adds the note with the mapped `Audio` / `Image` / `AI Translation` fields, and degrades to the existing TSV fallback when AnkiDroid is missing or rejects the note.
 - [x] Field mapping extended to 11 keys (`AnkiField.AI_TRANSLATION`, `AUDIO`, `IMAGE` on the native side; `ai_translation`, `audio`, `image` on the Flutter side) with a "Sertakan audio + frame saat mining" toggle in Settings.
 - [x] Tests: `AnkiMediaTest` (7 JVM tests — padded/clamped/empty cue ranges, media field rendering, ordered values) and `anki_media_test.dart` (4 Flutter tests — mapping round-trip, AI translation on the wire, Settings slots, save payload).
+
+## Phase 6: Network Fix, Portrait/Landscape/PiP Player, Smooth Settings & Multi-Platform AI — `COMPLETE` (2026-12-15)
+Driven by real-device QA on a Samsung Galaxy A05s (Android 15, 6GB RAM).
+
+- [x] **Cleartext HTTP + network config.** `res/xml/network_security_config.xml` permits cleartext for arbitrary BYOK endpoints (custom base URLs, local Ollama), and `AndroidManifest.xml` sets `android:usesCleartextTraffic="true"` + `android:networkSecurityConfig`. `INTERNET` / `ACCESS_NETWORK_STATE` were already declared.
+- [x] **Subtitle search timeouts + diagnostics.** `SubtitleWebClient` connect/read timeouts cut 10s/20s → **6s/10s** so a Jimaku outage falls through to Kitsunekko fast; DNS failures now name the host (`Host '<host>' tidak bisa dihubungi (DNS gagal)…`) instead of a generic timeout, and HTTP status / auth / rate-limit / offline keep their distinct codes.
+- [x] **`"null"` subtitle bug (root cause).** `JSONObject.optString` returns the literal string `"null"` for JSON nulls, so every persisted source decoded with `subtitleName = "null"` and `hasSubtitle` became true → "Video + subtitle · null" and the false "Subtitle 'null' tidak dapat dibaca lagi" banner. Fixed with `sanitizeSubtitleName` in `MediaSource.kt` (decode, attach, payload, `hasSubtitle`) plus a defensive `'null'` guard in `library_source.dart` / `app_shell.dart`; relink prompts now use `subtitleTitle`. Pinned by 3 new tests in `MediaSourceTest.kt`.
+- [x] **Portrait / landscape / PiP player.** `MainActivity` now owns the system channel (`dev.rizurinn.hiyori/system`): `setPreferredOrientation` (portrait / landscape / auto), `enterPipMode`, `setPlaybackActive`, auto-PiP from `onUserLeaveHint` while playing, and `onPipModeChanged` back to Flutter. Manifest has `android:supportsPictureInPicture="true"` and merged `configChanges` (orientation / screenSize / smallestScreenSize / screenLayout). Flutter HUD gains explicit **Rotate** and **floating-window (PiP)** buttons; PiP renders only video + compact active subtitle; portrait immersion pins a 16:9 viewport on top with the transcript below; landscape keeps the immersive overlay HUD.
+- [x] **Settings scroll performance.** Settings stays virtualized (`ListView`) and every card section is wrapped in `RepaintBoundary`, so a slider drag repaints one card instead of the whole tree; the stale "Local-first alpha" card is gone, helper copy no longer truncates, and AI text fields live in a separate editor sheet (no per-keystroke whole-screen `setState`).
+- [x] **Multi-platform AI profiles.** `LocalStore.loadAiProfiles/saveAiProfiles` store an ordered list (`id`, `name`, `provider`, `apiKey`, `model`, `baseUrl`, `enabled`) plus global `targetLanguage` (default "Bahasa Indonesia"); the pre-Phase-6 single slot migrates automatically as the first profile. `AiTranslationClient.explainWithFallback` walks enabled profiles in priority order, falls through on failure and names the platform that answered; `testProfile` powers **Tes Respons** (HTTP status, latency ms, model, endpoint, translation or exact error). Settings supports add / edit / enable / reorder / delete, a save-confirmation dialog (`Pengaturan AI berhasil disimpan` + priority summary), a validation dialog, and per-platform Tes Respons with a result popup.
+- [x] **Tests.** `AiFallbackTest.kt` (7 JVM tests: priority fallthrough, disabled/unconfigured skipped, all-fail aggregate, not-configured, testProfile success/failure, profile JSON round-trip) and 5 new Flutter widget tests in `widget_test.dart` (save confirmation popup, validation popup, Tes Respons success + failure popups, orientation/PiP state toggles driving the system channel).
+
+### [2026-12-15] — Phase 6 verification
+
+- **Verification (exact order, same run, on the final tree):**
+  - `cd flutter_module && flutter analyze --no-pub` → **No issues found! (ran in 2.6s)**, exit 0.
+  - `flutter test --no-pub` → **152 tests, All tests passed!** (147 previous + 5 new Phase 6 widget tests), exit 0.
+  - `flutter build aar --debug` → **✓ Built build/host/outputs/repo**, exit 0. (Needs `ANDROID_HOME` + `ANDROID_USER_HOME=/tmp/android-home` in this sandbox; without the latter Gradle fails on the read-only `$HOME/.android`.)
+  - `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → **BUILD SUCCESSFUL in 52s**, 104 tasks.
+- **Test/lint reports from that run:** JVM **157 tests, 0 failures, 0 errors, 6 skipped** (pre-existing quarantines; +10 new: `AiFallbackTest` 7, `MediaSourceTest` +3); lint **0 errors, 44 warnings** (pre-existing backlog; `lintDebug` fails on errors only).
+- **APK:** `app/build/outputs/apk/debug/app-debug.apk` — **186,582,067 bytes**, SHA-256 `dff2e98a980ce3d83f4049a2ab68a89a9a862749f651f8ad5f0b94c3600d425c` (repackaged this run; +21,788 bytes vs Phase 5 from the new XML resources and Kotlin changes).
+- **Not verified:** no emulator/real-device run in this sandbox, so PiP enter/exit, physical rotation and auto-PiP on Home are covered by unit/widget state tests and code paths only — re-check on the Galaxy A05s.
+
 
 ### [2026-12-14] — Phase 5: Rich AnkiDroid Mining (Frame + Audio) & Final QA
 

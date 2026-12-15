@@ -69,7 +69,10 @@ class LibrarySource {
 
   bool get hasSubtitle {
     final name = subtitleName;
-    return name != null && name.trim().isNotEmpty;
+    if (name == null) return false;
+    final trimmed = name.trim();
+    // Persisted JSON nulls can surface as the literal string "null".
+    return trimmed.isNotEmpty && trimmed.toLowerCase() != 'null';
   }
 
   bool get isCompleted => progress >= 0.98;
@@ -87,6 +90,9 @@ class LibrarySource {
   String get progressLabel => '${(progress * 100).round()}%';
 
   String get subtitleLabel => hasSubtitle ? subtitleName!.trim() : 'Belum ada subtitle';
+
+  /// Title shown in relink prompts; subtitle failures must not say 'null'.
+  String get subtitleTitle => hasSubtitle ? subtitleName!.trim() : 'subtitle';
 
   /// Compact "3 hari lalu" style stamp; falls back to a date for old items.
   String updatedLabel(DateTime now) {
@@ -129,11 +135,13 @@ class LibrarySource {
         ? (positionMs / durationMs).clamp(0.0, 1.0)
         : 0.0;
     final title = map['title']?.toString().trim() ?? '';
-    final subtitle = map['subtitleName']?.toString().trim() ?? '';
+    final subtitleRaw = map['subtitleName']?.toString().trim() ?? '';
+    final subtitleIsReal =
+        subtitleRaw.isNotEmpty && subtitleRaw.toLowerCase() != 'null';
     return LibrarySource(
       uri: uri,
       title: title.isEmpty ? _fileName(uri) : title,
-      subtitleName: subtitle.isEmpty ? null : subtitle,
+      subtitleName: subtitleIsReal ? subtitleRaw : null,
       positionMs: positionMs < 0 ? 0 : positionMs,
       durationMs: durationMs < 0 ? 0 : durationMs,
       progress: reported.clamp(0.0, 1.0) > 0 ? reported.clamp(0.0, 1.0) : derived,

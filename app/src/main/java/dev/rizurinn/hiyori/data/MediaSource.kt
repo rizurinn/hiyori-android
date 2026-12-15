@@ -20,13 +20,13 @@ data class MediaSource(
             0f
         }
 
-    val hasSubtitle: Boolean get() = !subtitleName.isNullOrBlank()
+    val hasSubtitle: Boolean get() = !sanitizeSubtitleName(subtitleName).isNullOrBlank()
 
     fun toPayload(): Map<String, Any?> = mapOf(
         "uri" to uri,
         "title" to title,
-        "subtitleName" to subtitleName,
-        "subtitleUri" to subtitleUri,
+        "subtitleName" to sanitizeSubtitleName(subtitleName),
+        "subtitleUri" to sanitizeSubtitleName(subtitleUri),
         "positionMs" to positionMs,
         "durationMs" to durationMs,
         "progress" to progress.toDouble(),
@@ -43,6 +43,16 @@ data class MediaSource(
         .put("durationMs", durationMs)
         .put("updatedAt", updatedAt)
 }
+
+/**
+ * A subtitle reference counts as "attached" only when it names a real file.
+ * `JSONObject.optString` hands back the literal string `"null"` for JSON nulls
+ * (the on-device "Video + subtitle · null" bug), so that value — and blank —
+ * mean no subtitle attached.
+ */
+fun sanitizeSubtitleName(value: String?): String? = value
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
 
 /**
  * JSON codec and list edits for the persisted library. Deliberately free of
@@ -68,8 +78,8 @@ object MediaSourceStore {
                 uri = uri,
                 title = item.optString("title").takeIf { it.isNotBlank() }
                     ?: uri.substringAfterLast('/'),
-                subtitleName = item.optString("subtitleName").takeIf { it.isNotBlank() },
-                subtitleUri = item.optString("subtitleUri").takeIf { it.isNotBlank() },
+                subtitleName = sanitizeSubtitleName(item.optString("subtitleName")),
+                subtitleUri = sanitizeSubtitleName(item.optString("subtitleUri")),
                 positionMs = item.optLong("positionMs").coerceAtLeast(0L),
                 durationMs = item.optLong("durationMs").coerceAtLeast(0L),
                 updatedAt = item.optLong("updatedAt").coerceAtLeast(0L),
@@ -107,8 +117,8 @@ object MediaSourceStore {
         val existing = sources.firstOrNull { it.uri == uri } ?: return sources
         if (existing.subtitleName == subtitleName && existing.subtitleUri == subtitleUri) return sources
         val updated = existing.copy(
-            subtitleName = subtitleName,
-            subtitleUri = subtitleUri,
+            subtitleName = sanitizeSubtitleName(subtitleName),
+            subtitleUri = sanitizeSubtitleName(subtitleUri),
             updatedAt = now,
         )
         return normalize(listOf(updated) + sources.filterNot { it.uri == uri })

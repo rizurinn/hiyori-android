@@ -159,4 +159,46 @@ class MediaSourceTest {
         assertEquals(1_000L, payload["durationMs"])
         assertEquals(7L, payload["updatedAt"])
     }
+
+    @Test
+    fun `decode treats json null and literal null-string as no subtitle`() {
+        // JSONObject.optString returns the literal "null" for JSON nulls; that
+        // used to make every library card show "Video + subtitle · null".
+        val decoded = MediaSourceStore.decode(
+            """[{"uri":"a.mp4","subtitleName":null,"subtitleUri":null},""" +
+                """{"uri":"b.mp4","subtitleName":"null","subtitleUri":"null"},""" +
+                """{"uri":"c.mp4","subtitleName":" real.ass "}]""",
+        )
+
+        assertNull(decoded[0].subtitleName)
+        assertFalse(decoded[0].hasSubtitle)
+        assertNull(decoded[1].subtitleName)
+        assertFalse(decoded[1].hasSubtitle)
+        assertEquals("real.ass", decoded[2].subtitleName)
+        assertTrue(decoded[2].hasSubtitle)
+    }
+
+    @Test
+    fun `payload never sends the literal null subtitle name`() {
+        val payload = MediaSourceStore.decode(
+            """[{"uri":"a.mp4","subtitleName":null,"subtitleUri":null}]""",
+        ).single().toPayload()
+
+        assertNull(payload["subtitleName"])
+        assertNull(payload["subtitleUri"])
+        assertEquals(false, payload["hasSubtitle"])
+    }
+
+    @Test
+    fun `attachSubtitle with a null literal clears the track`() {
+        val attached = MediaSourceStore.attachSubtitle(
+            listOf(source(uri = "a.mp4", updatedAt = 1L)),
+            "a.mp4",
+            "null",
+            2L,
+        )
+
+        assertNull(attached.single().subtitleName)
+        assertFalse(attached.single().hasSubtitle)
+    }
 }
