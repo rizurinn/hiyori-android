@@ -33,6 +33,15 @@ Do NOT discard working infrastructure built up through Milestone 6. Reuse and re
 - Miteiru adaptive color tokens and furigana/pitch-accent rendering widgets (`flutter_module/lib/theme/`, `lib/reader/`).
 </preserve_from_v1>
 
+<platform_window>
+**Official platform support: Android 12 through Android 16 (API 31–36).**
+`app/build.gradle.kts`: `minSdk = 31`, `targetSdk = 36`, `compileSdk = 36` (local toolchain: `platforms/android-36`).
+Consequences, enforced since Phase 7:
+- No `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE`: all media access is SAF (`ACTION_OPEN_DOCUMENT`) or MediaStore.
+- No `Build.VERSION.SDK_INT` version branches for pre-12 behaviour; immersive mode uses `WindowInsetsController`, and PiP uses the API 31+ auto-enter params (`setAutoEnterEnabled` / `setSeamlessResizeEnabled`) instead of `onUserLeaveHint`.
+- Cleartext HTTP is permitted via `network_security_config.xml` so user-configured endpoints (e.g. `http://<host>:<port>/v1`, local Ollama) work on Android 15/16.
+</platform_window>
+
 <tracking_and_engineering_rules>
 1. **Reset & Update Project Docs First**:
    - Update `CLAUDE.md` to reflect the v2.0 Video-Player-First, Hybrid Online-Offline architecture (removing the old "no INTERNET permission" and "bundled 42MB dictionary" constraints).

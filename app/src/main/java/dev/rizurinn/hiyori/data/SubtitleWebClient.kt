@@ -9,6 +9,9 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
 import java.net.URLEncoder
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 /** One downloadable subtitle file found online (`.ass`, `.srt`, `.vtt`, or an archive). */
 data class SubtitleHit(
@@ -62,20 +65,29 @@ class SubtitleWebClient(
     private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
     private val jimakuBaseUrl: String = "https://jimaku.cc",
     private val kitsunekkoBaseUrl: String = "https://kitsunekko.net",
+    private val ioExecutor: Executor = DEFAULT_EXECUTOR,
+    private val dnsFallback: SubtitleDnsFallback = SubtitleDnsFallback(),
 ) {
     /** Searches Jimaku (top entries flattened to files) and Kitsunekko (titles). */
     fun search(query: String): List<SubtitleHit> {
         val trimmed = query.trim()
         require(trimmed.isNotEmpty()) { "Kata kunci pencarian kosong." }
+        // Both providers in parallel on the IO executor: a slow or dead Jimaku no
+        // longer serialises a 6-16s timeout in front of Kitsunekko (the on-device
+        // "0 KB/s … habis waktu" report was exactly this sequential wait).
+        val jimakuFuture = CompletableFuture.supplyAsync({ runCatching { searchJimaku(trimmed) } }, ioExecutor)
+        val kitsuFuture = CompletableFuture.supplyAsync({ runCatching { searchKitsunekko(trimmed) } }, ioExecutor)
+        val jimakuResult = jimakuFuture.get()
+        val kitsuResult = kitsuFuture.get()
         val results = mutableListOf<SubtitleHit>()
-        var jimakuError: SubtitleWebException? = null
-        runCatching { searchJimaku(trimmed) }
-            .onSuccess { results += it }
-            .onFailure { error ->
-                (error as? SubtitleWebException)?.let { jimakuError = it } ?: throw error
-            }
-        results += searchKitsunekko(trimmed)
-        if (results.isEmpty()) jimakuError?.let { throw it }
+        results += jimakuResult.getOrDefault(emptyList())
+        results += kitsuResult.getOrDefault(emptyList())
+        if (results.isEmpty()) {
+            // Both answered but found nothing: an empty result (the Flutter side
+            // shows its own empty state). Only a provider failure surfaces here.
+            jimakuResult.exceptionOrNull()?.let { throw it }
+            kitsuResult.exceptionOrNull()?.let { throw it }
+        }
         return results
     }
 
@@ -182,7 +194,7 @@ class SubtitleWebClient(
             throw SubtitleWebException(CODE_TIMEOUT, "Koneksi habis waktu saat mengunduh subtitle.")
         } catch (error: UnknownHostException) {
             target.delete()
-            throw SubtitleWebException(CODE_OFFLINE, "Tidak ada koneksi internet ke penyedia subtitle.")
+            throw SubtitleWebException(CODE_OFFLINE, "DNS gagal menghubungi '${hostOf(hit.url)}'; kemungkinan diblokir ISP atau offline.")
         } catch (error: IOException) {
             target.delete()
             throw SubtitleWebException(CODE_OFFLINE, "Jaringan gagal: ${error.message ?: "kesalahan IO"}.")
@@ -252,11 +264,21 @@ class SubtitleWebClient(
                 else -> throw SubtitleWebException(CODE_HTTP, "Pencarian gagal: HTTP ${connection.responseCode}.")
             }
         } catch (error: SocketTimeoutException) {
-            throw SubtitleWebException(CODE_TIMEOUT, "Koneksi habis waktu saat mencari subtitle.")
+            throw SubtitleWebException(CODE_TIMEOUT, "Koneksi habis waktu (timeout ${readTimeoutMs}ms) ke '${hostOf(url)}'.")
         } catch (error: UnknownHostException) {
             // DNS failure: either no connectivity or the ISP/DNS blocks the host —
-            // name the host so the user can tell the two apart.
-            throw SubtitleWebException(CODE_OFFLINE, "Host '${hostOf(url)}' tidak bisa dihubungi (DNS gagal). Periksa koneksi atau blokir DNS/ISP.")
+            // name the host and say whether DoH could still see it, so the user can
+            // tell an ISP block apart from being fully offline.
+            val host = hostOf(url)
+            val viaDoh = runCatching { dnsFallback.resolveOverHttpsOnly(host) }.getOrNull()
+            throw SubtitleWebException(
+                CODE_OFFLINE,
+                if (viaDoh == null) {
+                    "Host '$host' tidak bisa diresolving (DNS sistem gagal, DNS-over-HTTPS juga gagal). Periksa koneksi internet."
+                } else {
+                    "DNS ISP memblokir '$host' (DNS-over-HTTPS menemukan $viaDoh). Aktifkan DNS pribadi (private DNS) di Android atau pakai jaringan lain."
+                },
+            )
         } catch (error: IOException) {
             throw SubtitleWebException(CODE_OFFLINE, "Jaringan gagal ke '${hostOf(url)}': ${error.message ?: "kesalahan IO"}.")
         } finally {
@@ -281,11 +303,13 @@ class SubtitleWebClient(
     } catch (error: SubtitleWebException) {
         throw error
     } catch (error: SocketTimeoutException) {
-        throw SubtitleWebException(CODE_TIMEOUT, "Koneksi habis waktu ke $source.")
+        throw SubtitleWebException(CODE_TIMEOUT, "Koneksi habis waktu (timeout) ke $source.")
     } catch (error: UnknownHostException) {
-        throw SubtitleWebException(CODE_OFFLINE, "Tidak ada koneksi internet ke $source.")
+        throw SubtitleWebException(CODE_OFFLINE, "DNS gagal menghubungi $source (${error.message ?: "host tidak dikenal"}); kemungkinan diblokir ISP atau offline.")
+    } catch (error: SecurityException) {
+        throw SubtitleWebException(CODE_OFFLINE, "Akses jaringan ditolak sistem ke $source: ${error.message}.")
     } catch (error: IOException) {
-        throw SubtitleWebException(CODE_OFFLINE, "Jaringan gagal: ${error.message ?: "kesalahan IO"}.")
+        throw SubtitleWebException(CODE_OFFLINE, "Jaringan gagal ke $source: ${error.message ?: "kesalahan IO"}.")
     } catch (error: Throwable) {
         throw SubtitleWebException(CODE_BAD_RESPONSE, "Jawaban $source tidak bisa dibaca: ${error.message ?: "format tak dikenal"}.")
     }
@@ -337,6 +361,11 @@ class SubtitleWebClient(
         private const val KITSUNEKKO_DIR = "subtitles/japanese/"
         private val SUBTITLE_NAME = Regex("""\.(ass|srt|vtt)$""", RegexOption.IGNORE_CASE)
         private val KITSUNEKKO_LINK = Regex("""<a\s+href="([^"]+)"[^>]*>([^<]*)</a>""", RegexOption.IGNORE_CASE)
+
+        /** Shared pool behind parallel provider queries; daemon threads never block exit. */
+        val DEFAULT_EXECUTOR: Executor = Executors.newFixedThreadPool(2) { runnable ->
+            Thread(runnable, "hiyori-subtitle-search").apply { isDaemon = true }
+        }
 
         /** Distinct file name inside [directory], never overwriting a previous download. */
         fun uniqueFile(directory: File, rawName: String): File {

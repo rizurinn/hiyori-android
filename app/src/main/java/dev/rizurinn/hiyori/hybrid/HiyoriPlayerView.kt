@@ -15,6 +15,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -78,6 +79,10 @@ private class HiyoriPlayerView(
     private var playbackSpeed = 1f
     private val resumeGate = PlaybackResumeGate()
 
+    // Position memory shared by every player view instance of this process: the
+    // whole point is to hand state from a dying instance to its replacement.
+    private val statePreserver = SHARED_STATE_PRESERVER
+
     private val lifecycleObserver = LifecycleEventObserver { _, event ->
         when (event) {
             Lifecycle.Event.ON_STOP -> {
@@ -120,9 +125,25 @@ private class HiyoriPlayerView(
                         ),
                     )
                 }
+
+                // Auto-PiP needs the video's aspect ratio so the floating window never
+                // letterboxes; also pushed on every size change for seamless resize.
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    emitPlayerEvent(
+                        "videoSizeChanged",
+                        mapOf(
+                            "width" to videoSize.width,
+                            "height" to videoSize.height,
+                        ),
+                    )
+                }
             },
         )
-        creationParams?.get("uri")?.toString()?.takeIf(String::isNotBlank)?.let { setMedia(it, 0L) }
+        creationParams?.get("uri")?.toString()?.takeIf(String::isNotBlank)?.let { uri ->
+            val saved = statePreserver.resumePointFor(uri)
+            setMedia(uri, saved?.positionMs ?: 0L)
+            saved?.let { player.playWhenReady = it.playWhenReady }
+        }
     }
 
     private fun emitPlaybackState() {
@@ -237,6 +258,10 @@ private class HiyoriPlayerView(
         if (uri == currentUri) {
             if (resumeMs > 0L) player.seekTo(resumeMs)
             return
+        }
+        // Switching videos: remember where the old one stopped so a rebuild can resume.
+        currentUri?.takeIf(String::isNotBlank)?.let { oldUri ->
+            runCatching { statePreserver.remember(oldUri, player.currentPosition, player.playWhenReady) }
         }
         currentUri = uri
         rebuildMedia(resumeMs.coerceAtLeast(0L), false)
@@ -412,6 +437,11 @@ private class HiyoriPlayerView(
     }
 
     override fun dispose() {
+        // Rotation / re-attach tears this view down; leave the resume point behind so the
+        // next instance continues instead of restarting at 00:00 paused.
+        runCatching {
+            currentUri?.let { statePreserver.remember(it, player.currentPosition, player.playWhenReady) }
+        }
         channel.setMethodCallHandler(null)
         hostLifecycle()?.removeObserver(lifecycleObserver)
         playerView.keepScreenOn = false
@@ -442,6 +472,10 @@ private class HiyoriPlayerView(
         const val EXTERNAL_SUBTITLE_ID = "hiyori-external-subtitle"
         const val DEFAULT_SUBTITLE_SCALE = 1f
         const val DEFAULT_SUBTITLE_BOTTOM_PADDING = 0.08f
+
+        /** One resume-point store for the whole process, across view recreations. */
+        val SHARED_STATE_PRESERVER = PlayerStatePreserver()
+
         fun inferSubtitleMimeType(uri: String): String = when (uri.substringBefore('?').substringAfterLast('.').lowercase()) {
             "ass", "ssa" -> MimeTypes.TEXT_SSA
             "vtt" -> MimeTypes.TEXT_VTT

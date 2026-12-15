@@ -4,8 +4,7 @@ import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.os.Build
-import android.view.View
+import android.util.Rational
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import dev.rizurinn.hiyori.hybrid.HiyoriNativeBridge
@@ -23,6 +22,9 @@ class MainActivity : FlutterActivity() {
 
     /// Mirrors the player's playing state so auto-PiP only fires for active video.
     private var playbackActive = false
+
+    /// Mirrors the active video's aspect ratio so the PiP window never letterboxes or tears.
+    private var videoAspectRatio: Rational? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -50,6 +52,14 @@ class MainActivity : FlutterActivity() {
                     "enterPipMode" -> result.success(enterPipMode())
                     "setPlaybackActive" -> {
                         playbackActive = call.argument<Boolean>("active") == true
+                        refreshPipParams()
+                        result.success(null)
+                    }
+                    "updatePipAspectRatio" -> {
+                        val width = call.argument<Int>("width") ?: 0
+                        val height = call.argument<Int>("height") ?: 0
+                        videoAspectRatio = if (width > 0 && height > 0) Rational(width, height) else null
+                        refreshPipParams()
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -71,21 +81,27 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
-    /** Floating-window playback; false when the device or Android version lacks PiP. */
+    /// Android 12+ auto-enter PiP: params are rebuilt whenever playback state or the video
+    /// aspect ratio changes, so leaving the app drops a playing video into the floating
+    /// window natively (no onUserLeaveHint) and resizes without tearing.
+    private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder()
+        .setAutoEnterEnabled(playbackActive)
+        .setSeamlessResizeEnabled(true)
+        .apply { videoAspectRatio?.let { setAspectRatio(it) } }
+        .build()
+
+    private fun refreshPipParams() {
+        runCatching { setPictureInPictureParams(pipParams()) }
+    }
+
+    /** Floating-window playback; false when the device lacks PiP. */
     private fun enterPipMode(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || isInPictureInPictureMode) return false
+        if (isInPictureInPictureMode) return false
         return try {
-            enterPictureInPictureMode(PictureInPictureParams.Builder().build())
+            enterPictureInPictureMode(pipParams())
         } catch (error: IllegalStateException) {
             false
         }
-    }
-
-    /// Home button while a video plays drops into the floating window instead of
-    /// pausing immersion.
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (playbackActive) enterPipMode()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -96,27 +112,13 @@ class MainActivity : FlutterActivity() {
         )
     }
 
-    @Suppress("DEPRECATION")
     private fun applyImmersive(enabled: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.apply {
-                if (enabled) {
-                    hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                    systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                } else {
-                    show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                }
-            }
-        } else {
-            window.decorView.systemUiVisibility = if (enabled) {
-                View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        window.insetsController?.apply {
+            if (enabled) {
+                hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             } else {
-                View.SYSTEM_UI_FLAG_VISIBLE
+                show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
             }
         }
     }

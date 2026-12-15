@@ -8,8 +8,8 @@ android {
 
     defaultConfig {
         applicationId = "dev.rizurinn.hiyori"
-        minSdk = 26
-        targetSdk = 35
+        minSdk = 31
+        targetSdk = 36
         versionCode = 7
         versionName = "0.7.0-alpha01"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

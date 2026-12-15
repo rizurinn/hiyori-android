@@ -348,6 +348,62 @@ void main() {
       expect(find.text('Belum ada media'), findsOneWidget);
     });
 
+    testWidgets('openVideo refreshes "Media tersimpan" on the same frame', (
+      WidgetTester tester,
+    ) async {
+      // Native persists the picked video before answering, then returns it — so
+      // openVideo must pull the fresh list immediately, with no restart needed.
+      final AppState state = await _bootstrappedState(tester);
+      expect(state.sources, isEmpty);
+
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        hiyoriChannel,
+        (MethodCall call) async {
+          switch (call.method) {
+            case 'pickVideo':
+              return <Object?, Object?>{
+                'uri': 'content://media/new-episode.mp4',
+                'title': 'New Episode',
+                'resumeMs': 0,
+              };
+            case 'refreshSources':
+              return <Object?, Object?>{
+                'sources': <Map<Object?, Object?>>[
+                  _sourcePayload(
+                    uri: 'content://media/new-episode.mp4',
+                    title: 'New Episode',
+                    updatedAt: 9,
+                  ),
+                ],
+              };
+          }
+          return null;
+        },
+      );
+
+      // The player state touches the system channel (fullscreen/orientation);
+      // without a mock the test binding never resolves the call.
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(hiyoriSystemChannel, (call) async => null);
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(hiyoriSystemChannel, null),
+      );
+
+      await tester.pumpWidget(_libraryHarness(state));
+      await tester.pump();
+
+      await state.openVideo();
+      await tester.pump();
+      await tester.pump();
+
+      expect(state.mediaUri, 'content://media/new-episode.mp4');
+      expect(state.sources, hasLength(1));
+      expect(state.sources.first.title, 'New Episode');
+      expect(find.text('New Episode'), findsOneWidget);
+      expect(find.text('Belum ada media'), findsNothing);
+    });
+
     testWidgets('shows a retry state when loading failed', (
       WidgetTester tester,
     ) async {

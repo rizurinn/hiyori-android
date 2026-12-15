@@ -7,7 +7,7 @@
 
 ---
 
-# v2.0 Overhaul Roadmap (Phase 1 – Phase 6)
+# v2.0 Overhaul Roadmap (Phase 1 – Phase 7)
 
 > **v2.0 direction:** video-player-first, hybrid online/offline. `INTERNET` is allowed again, heavy
 > dictionary blobs leave the APK in favour of on-demand download / import, subtitles can be fetched
@@ -22,6 +22,7 @@
 | **P4** | AI Contextual Translation & Sentence Breakdown | `COMPLETE` | `PASS` — 2026-12-14: `flutter analyze` 0 issues, `flutter test` 143/143, `flutter build aar --debug` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 141 JVM tests (0 failures, 6 skipped), lint 0 errors / 39 warnings, `app-debug.apk` 186,557,413 bytes |
 | **P5** | Rich AnkiDroid Mining (Frame + Audio) & Final QA | `COMPLETE` | `PASS` — 2026-12-14: `flutter analyze` 0 issues, `flutter test` 147/147, `flutter build aar --debug` + `--profile` exit 0, `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → `BUILD SUCCESSFUL`, 147 JVM tests (0 failures, 6 skipped), lint 0 errors / 40 warnings, `app-debug.apk` 186,560,279 bytes |
 | **P6** | Network Fix, Portrait/Landscape/PiP Player, Smooth Settings & Multi-Platform AI | `COMPLETE` | `PASS` — 2026-12-15: verification gate + APK size recorded in the Phase 6 log entry below |
+| **P7** | Android 12–16 (API 31–36) Modernization, Rotation State, Network Fix & Instant Library Sync | `COMPLETE` | `PASS` — 2026-12-15: `flutter test` 154/154, JVM 173/0f/6s, lint 0e/43w, APK 171,483,190 bytes (−15.1 MB vs P6) |
 
 ## Phase 1: Audit, Asset Slimming & Docs Reset
 - [x] Rewrite `CLAUDE.md` for the v2.0 video-player-first / hybrid online-offline architecture (done in `0b8e2d8`).
@@ -68,7 +69,19 @@ Driven by real-device QA on a Samsung Galaxy A05s (Android 15, 6GB RAM).
 - [x] **Multi-platform AI profiles.** `LocalStore.loadAiProfiles/saveAiProfiles` store an ordered list (`id`, `name`, `provider`, `apiKey`, `model`, `baseUrl`, `enabled`) plus global `targetLanguage` (default "Bahasa Indonesia"); the pre-Phase-6 single slot migrates automatically as the first profile. `AiTranslationClient.explainWithFallback` walks enabled profiles in priority order, falls through on failure and names the platform that answered; `testProfile` powers **Tes Respons** (HTTP status, latency ms, model, endpoint, translation or exact error). Settings supports add / edit / enable / reorder / delete, a save-confirmation dialog (`Pengaturan AI berhasil disimpan` + priority summary), a validation dialog, and per-platform Tes Respons with a result popup.
 - [x] **Tests.** `AiFallbackTest.kt` (7 JVM tests: priority fallthrough, disabled/unconfigured skipped, all-fail aggregate, not-configured, testProfile success/failure, profile JSON round-trip) and 5 new Flutter widget tests in `widget_test.dart` (save confirmation popup, validation popup, Tes Respons success + failure popups, orientation/PiP state toggles driving the system channel).
 
+## Phase 7: Android 12–16 (API 31–36) Modernization, Rotation State, Network Fix & Instant Library Sync — `COMPLETE` (2026-12-15)
+Driven by a second real-device QA pass on the Galaxy A05s (Android 15): ghost video frame on rotation, instant subtitle-search failures, and a stale "Media tersimpan" list.
+
+- [x] **SDK window narrowed to Android 12–16.** `app/build.gradle.kts`: `minSdk = 31`, `compileSdk = 36`, `targetSdk = 36` (local toolchain has `platforms/android-36`); manifest carried no legacy storage permissions (SAF-only since v1); both `Build.VERSION.SDK_INT` branches removed from `MainActivity.kt` — immersive mode uses `WindowInsetsController` only. Documented in `CLAUDE.md` (`<platform_window>`).
+- [x] **Native API 31+ auto-PiP.** `MainActivity.pipParams()` builds `PictureInPictureParams` with `setAutoEnterEnabled(playbackActive).setSeamlessResizeEnabled(true)` + video aspect ratio, refreshed on `setPlaybackActive` and `updatePipAspectRatio`; `onUserLeaveHint` removed. `HiyoriPlayerView` emits `videoSizeChanged` on `Player.Listener.onVideoSizeChanged`.
+- [x] **Single-instance player across rotations.** Root cause: the portrait fullscreen branch mounted TWO AndroidViews at once (top viewport + control column) and each branch built its own view, so rotation released the platform view (ExoPlayer freed → ghost frame + 00:00 paused). Now one `_persistentSurface(uri)` under `AppState.playerSurfaceKey` feeds every layout; the control column embeds the surface only when it is the sole host. Native: process-wide `PlayerStatePreserver` snapshots `currentPosition`+`playWhenReady` on `dispose()` and media switch, restoring on the next view creation.
+- [x] **Parallel subtitle search + DoH fallback + exact errors.** Jimaku and Kitsunekko run concurrently via `CompletableFuture` on a 2-thread daemon executor; new `SubtitleDnsFallback` (Cloudflare → Google DoH, 5-min cache) distinguishes an ISP DNS block (DoH resolves, system doesn't) from full offline; errors carry the host, timeout, or HTTP code — no more blanket "Koneksi habis waktu".
+- [x] **Instant library sync.** `openVideo()` calls `await refreshSources()` as soon as the picker returns (native `recordSource` persists before answering); `_toggleFullscreen` refreshes on player exit; empty results stay an empty list (not an error), matching the Flutter empty state.
+- [x] **Tests.** `SubtitleDnsFallbackTest.kt` (7: DoH parsing incl. IPv6 exclusion, cache, system fallback, failure), `PlayerStatePreservationTest.kt` (9: resume, blank/stale/start-guards, newest-wins, clear); Flutter: single keyed surface across portrait↔landscape×3 (`PlayerCard.surfaceBuilder` seam) and `openVideo` same-frame library refresh (mocked `pickVideo` + `refreshSources`).
+- [x] **Verification gate** (all on the final tree): `flutter analyze --no-pub` → *No issues found!*; `flutter test` → **154/154 passed** (152 + 2 new); `flutter build aar --debug` → exit 0; `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` → **BUILD SUCCESSFUL in 30s**, JVM **173 tests / 0 failures / 6 skipped**, lint **0 errors / 43 warnings**; APK **171,483,190 bytes** (Phase 6: 186,582,067 → **−15,098,877 bytes**). Merged manifest: `INTERNET` + `ACCESS_NETWORK_STATE` directly under `<manifest>`, `minSdkVersion="31"`, `targetSdkVersion="36"`.
+
 ### [2026-12-15] — Phase 6 verification
+
 
 - **Verification (exact order, same run, on the final tree):**
   - `cd flutter_module && flutter analyze --no-pub` → **No issues found! (ran in 2.6s)**, exit 0.

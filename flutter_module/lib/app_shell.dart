@@ -330,6 +330,12 @@ class AppState extends ChangeNotifier {
   /// context available there).
   final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
+  /// Stable key around the single native player surface. Flutter reparents the
+  /// same AndroidView between PiP / portrait / landscape layouts on rotation,
+  /// instead of disposing the platform view (which released ExoPlayer mid-frame
+  /// and showed a ghost surface while a fresh view restarted at 00:00).
+  final GlobalKey playerSurfaceKey = GlobalKey();
+
   /// Native events: dictionary import progress and external media hand-offs.
   Future<Object?> _onNativeCall(MethodCall call) async {
     switch (call.method) {
@@ -781,6 +787,10 @@ class AppState extends ChangeNotifier {
       final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
         'pickVideo',
       );
+      // The native side persists the source *before* answering the picker, so a
+      // refresh here shows the new entry in "Media tersimpan" on the same frame —
+      // previously the list stayed "Belum ada media" until a full app restart.
+      await refreshSources();
       if (result == null) return;
       mediaUri = result['uri']?.toString();
       sourceTitle = result['title']?.toString() ?? 'Local video';
@@ -2052,8 +2062,16 @@ int? repeatSeekTarget(int positionMs, int? repeatStartMs, int? repeatEndMs) {
 }
 
 class PlayerCard extends StatefulWidget {
-  const PlayerCard({super.key, required this.state, this.fullscreen = false});
+  const PlayerCard({
+    super.key,
+    required this.state,
+    this.fullscreen = false,
+    this.surfaceBuilder,
+  });
 
+  /// Injectable surface factory for widget tests (the real one builds the
+  /// native AndroidView, which needs the Android engine).
+  final Widget Function(String uri)? surfaceBuilder;
   final AppState state;
   final bool fullscreen;
 
@@ -2077,6 +2095,20 @@ class _PlayerCardState extends State<PlayerCard> {
   int? _repeatStartMs;
   int? _repeatEndMs;
   PlayerHandoff? _pendingHandoff;
+
+  Widget _persistentSurface(String uri) {
+    final builder = widget.surfaceBuilder;
+    if (builder != null) return builder(uri);
+    return KeyedSubtree(
+      key: widget.state.playerSurfaceKey,
+      child: AndroidView(
+        viewType: 'dev.rizurinn.hiyori/player',
+        onPlatformViewCreated: _attachController,
+        creationParams: {'uri': uri},
+        creationParamsCodec: const StandardMessageCodec(),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -2530,6 +2562,9 @@ class _PlayerCardState extends State<PlayerCard> {
       }
     }
     await widget.state.setFullscreenPlayer(!widget.fullscreen);
+    // Leaving the immersion player returns to Library; resync so "Media tersimpan"
+    // reflects anything the player session changed (attachments, resume point).
+    if (widget.fullscreen) await widget.state.refreshSources();
   }
 
   Future<void> _showTrackSheet() async {
@@ -2790,6 +2825,7 @@ class _PlayerCardState extends State<PlayerCard> {
 
   /// Bare video surface without HUD chrome — used by the floating window (PiP)
   /// and the portrait top viewport, where full controls must stay hidden.
+  /// Returns the shared persistent surface so the native view survives reparenting.
   Widget _videoSurfaceOnly() {
     final uri = widget.state.mediaUri;
     if (uri == null) {
@@ -2802,12 +2838,7 @@ class _PlayerCardState extends State<PlayerCard> {
         ),
       );
     }
-    return AndroidView(
-      viewType: 'dev.rizurinn.hiyori/player',
-      onPlatformViewCreated: _attachController,
-      creationParams: {'uri': uri},
-      creationParamsCodec: const StandardMessageCodec(),
-    );
+    return _persistentSurface(uri);
   }
 
   @override
@@ -2847,12 +2878,7 @@ class _PlayerCardState extends State<PlayerCard> {
                 ),
               )
             else
-              AndroidView(
-                viewType: 'dev.rizurinn.hiyori/player',
-                onPlatformViewCreated: _attachController,
-                creationParams: {'uri': uri},
-                creationParamsCodec: const StandardMessageCodec(),
-              ),
+              _persistentSurface(uri),
             if (uri != null)
               Positioned.fill(
                 child: PlayerHud(
@@ -2908,10 +2934,17 @@ class _PlayerCardState extends State<PlayerCard> {
       ),
     );
 
+    // HUD-less control stack. The video surface is embedded here only when this
+    // PlayerCard is its sole host (landscape immersion / inline card). In fullscreen
+    // portrait the top viewport already shows _videoSurfaceOnly(); embedding a second
+    // AndroidView here is exactly what produced the ghost frame on rotation.
+    final surfaceInControls = widget.fullscreen &&
+        !widget.state.pipMode &&
+        widget.state.playerOrientation != 'portrait';
     final playerAndControls = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.fullscreen) Expanded(child: playerSurface),
+        if (surfaceInControls) Expanded(child: playerSurface),
         if (!widget.fullscreen)
           AspectRatio(
             aspectRatio: 16 / 9,
@@ -3148,8 +3181,7 @@ class _PlayerCardState extends State<PlayerCard> {
     );
 
     if (widget.fullscreen) {
-      final Size screen = MediaQuery.sizeOf(context);
-      // Android floating window: no HUD chrome, video + compact active line.
+      final Size screen = MediaQuery.sizeOf(context);      // Android floating window: no HUD chrome, video + compact active line.
       if (widget.state.pipMode) {
         return ColoredBox(
           color: Colors.black,
@@ -3200,7 +3232,10 @@ class _PlayerCardState extends State<PlayerCard> {
                     child: Container(
                       color: Colors.black,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: playerAndControls,
+                      // Controls-only (the video lives in the top viewport): the
+                      // stack can exceed the leftover height on small phones, so
+                      // it scrolls instead of overflowing.
+                      child: SingleChildScrollView(child: playerAndControls),
                     ),
                   ),
                 ],

@@ -386,4 +386,67 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(hiyoriSystemChannel, null);
   });
+
+  testWidgets(
+    'portrait to landscape keeps a single keyed player surface',
+    (tester) async {
+      // Regression: the pre-Phase-7 build mounted one AndroidView per layout
+      // branch (portrait even mounted two: the top viewport and the control
+      // column), so rotating released the native player — ghost frame plus a
+      // 00:00 paused restart. The surface must be one keyed widget, always.
+      // setPreferredOrientation talks to the system channel; without a mock the
+      // test binding never resolves the call.
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(hiyoriSystemChannel, (call) async => null);
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(hiyoriSystemChannel, null),
+      );
+
+      final state = AppState()
+        ..mediaUri = 'content://media/episode-01.mp4'
+        ..fullscreenPlayer = true;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: HiyoriTheme.light(),
+          // HUD sliders need a Material ancestor (PlayerCard renders its own
+          // control stack, not a Scaffold).
+          home: Material(
+            child: ListenableBuilder(
+              listenable: state,
+              builder: (context, _) => PlayerCard(
+                state: state,
+                fullscreen: true,
+                surfaceBuilder: (uri) => KeyedSubtree(
+                  key: state.playerSurfaceKey,
+                  child: Text('surface:$uri', textDirection: TextDirection.ltr),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      Finder surface() => find.text('surface:content://media/episode-01.mp4');
+      expect(surface(), findsOneWidget);
+
+      for (final orientation in <String>['portrait', 'landscape', 'portrait']) {
+        await state.setPreferredOrientation(orientation);
+        await tester.pump();
+        // Exactly one live surface in every layout: no duplicate platform view.
+        expect(
+          surface(),
+          findsOneWidget,
+          reason: 'duplicate player surface at $orientation',
+        );
+        expect(
+          tester.widget<KeyedSubtree>(find.byKey(state.playerSurfaceKey)).key,
+          same(state.playerSurfaceKey),
+        );
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
