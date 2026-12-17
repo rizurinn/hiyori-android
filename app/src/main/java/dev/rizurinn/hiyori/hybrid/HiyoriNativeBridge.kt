@@ -116,6 +116,22 @@ class HiyoriNativeBridge(
                     store.saveJimakuApiKey(call.string("apiKey").trim().ifBlank { null })
                     result.success(null)
                 }
+                "setKitsunekkoBaseUrl" -> {
+                    store.saveKitsunekkoBaseUrl(call.string("baseUrl"))
+                    result.success(null)
+                }
+                "getSubtitleSourceSettings" -> result.success(subtitleSourceSettingsPayload())
+                "saveSubtitleSourceSettings" -> {
+                    val args = call.argumentsMap()
+                    if (args["clearJimakuApiKey"] == true) {
+                        store.saveJimakuApiKey(null)
+                    } else {
+                        val key = args["jimakuApiKey"]?.toString()?.trim().orEmpty()
+                        if (key.isNotEmpty()) store.saveJimakuApiKey(key)
+                    }
+                    store.saveKitsunekkoBaseUrl(args["kitsunekkoBaseUrl"]?.toString())
+                    result.success(subtitleSourceSettingsPayload())
+                }
                 "explainSentence" -> onIo(result) { explainSentence(call) }
                 "aiProfiles" -> onIo(result) { loadAiProfiles() }
                 "saveAiProfiles" -> onIo(result) { saveAiProfiles(call) }
@@ -475,21 +491,30 @@ class HiyoriNativeBridge(
             return true
         }
         if (action == PendingAction.SUBTITLE) {
-            persistPermission(uri, data.flags, write = false)
             val language = pendingSubtitleLanguage
             val videoUri = pendingSubtitleVideoUri
             pendingSubtitleVideoUri = null
+            persistPermission(
+                uri,
+                data?.flags ?: Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                write = false,
+            )
             // A 20 000-cue track must be read and parsed off the UI thread.
             onIo(result) {
                 val payload = subtitlePayload(uri, language)
-                videoUri?.let {
+                var durablePath: String? = null
+                videoUri?.let { sourceUri ->
+                    val displayName = payload["name"] as? String ?: "subtitle"
+                    val durable = copySubtitleToDurable(sourceUri, uri, displayName)
+                    durablePath = durable?.absolutePath
                     store.recordSourceSubtitle(
-                        Uri.parse(it),
-                        payload["name"] as? String,
+                        Uri.parse(sourceUri),
+                        displayName,
                         uri.toString(),
+                        durable?.absolutePath,
                     )
                 }
-                payload
+                payload + mapOf("subtitlePath" to durablePath)
             }
             return true
         }
@@ -508,7 +533,11 @@ class HiyoriNativeBridge(
         runCatching {
             when (action) {
                 PendingAction.VIDEO -> {
-                    persistPermission(uri, data.flags, write = false)
+                    persistPermission(
+                        uri,
+                        data?.flags ?: Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                        write = false,
+                    )
                     val payload = videoPayload(uri)
                     store.recordSource(uri, payload["title"] as? String ?: "")
                     // A relink replaces the dead entry instead of leaving a second dead row behind.
@@ -561,13 +590,15 @@ class HiyoriNativeBridge(
 
     private fun videoPayload(uri: Uri): Map<String, Any?> {
         val saved = store.loadSource(uri.toString())
-        val subtitleUri = saved?.subtitleUri
+        val durableFile = saved?.subtitlePath?.let(::File)?.takeIf { it.canRead() }
+        val subtitleUri = durableFile?.let { Uri.fromFile(it).toString() } ?: saved?.subtitleUri
         return mapOf(
             "uri" to uri.toString(),
             "title" to (uri.lastPathSegment ?: "Local video").substringAfterLast('/'),
             "resumeMs" to store.loadPlaybackPosition(uri),
             "subtitleName" to saved?.subtitleName,
             "subtitleUri" to subtitleUri,
+            "subtitlePath" to durableFile?.absolutePath,
             // A saved subtitle whose grant was revoked must not silently disappear from the entry.
             "subtitleReadable" to (subtitleUri?.let { canRead(Uri.parse(it)) } ?: true),
         )
@@ -629,7 +660,16 @@ class HiyoriNativeBridge(
 
     /** Fresh client per call so a just-saved Jimaku key takes effect immediately. */
     private fun subtitleWebClient(): SubtitleWebClient =
-        SubtitleWebClient(jimakuApiKey = store.loadJimakuApiKey())
+        SubtitleWebClient(
+            jimakuApiKey = store.loadJimakuApiKey(),
+            kitsunekkoBaseUrl = store.loadKitsunekkoBaseUrl(),
+        )
+
+    private fun subtitleSourceSettingsPayload(): Map<String, Any?> = mapOf(
+        "jimakuApiKeySet" to !store.loadJimakuApiKey().isNullOrBlank(),
+        "kitsunekkoBaseUrl" to store.loadKitsunekkoBaseUrl(),
+        "defaultKitsunekkoBaseUrl" to SubtitleWebClient.DEFAULT_KITSU_NEKKO_URL,
+    )
 
     private var aiCacheStore: AiCacheDb? = null
     private val aiCache: AiCacheDb
@@ -728,7 +768,7 @@ class HiyoriNativeBridge(
         val encoded = query.takeIf { it.isNotEmpty() }?.let(Uri::encode)
         return when (source.lowercase()) {
             "jimaku" -> "https://jimaku.cc/" + (encoded?.let { "?query=$it" } ?: "")
-            "kitsunekko" -> "https://kitsunekko.net/dirlist.php?dir=subtitles%2Fjapanese%2F"
+            "kitsunekko" -> store.loadKitsunekkoBaseUrl()
             else -> "https://github.com/orgs/Nekomoekissaten-SUB/projects/1" +
                 (encoded?.let { "?query=$it" } ?: "")
         }
@@ -745,19 +785,69 @@ class HiyoriNativeBridge(
         } else {
             listOf(downloaded.file)
         }
-        val file = files.first()
+        val downloadedFile = files.first()
+        val videoUri = call.string("videoUri")
+        val file = if (videoUri.isNotBlank()) {
+            moveSubtitleForSource(videoUri, downloadedFile)
+        } else {
+            downloadedFile
+        }
         val uri = Uri.fromFile(file)
         val payload = try {
             subtitlePayload(uri, call.language())
         } catch (error: Throwable) {
-            files.forEach { runCatching { it.delete() } }
+            runCatching { file.delete() }
             throw error
         }
-        val videoUri = call.string("videoUri")
+        val durablePath = file.absolutePath
         if (videoUri.isNotBlank()) {
-            store.recordSourceSubtitle(Uri.parse(videoUri), file.name, uri.toString())
+            store.recordSourceSubtitle(
+                Uri.parse(videoUri),
+                file.name,
+                uri.toString(),
+                durablePath,
+            )
         }
-        return payload + mapOf("linked" to videoUri.isNotBlank())
+        return payload + mapOf("linked" to videoUri.isNotBlank(), "subtitlePath" to durablePath)
+    }
+
+    private fun sourceSubtitleId(videoUri: String): String =
+        Integer.toUnsignedString(videoUri.hashCode(), 16)
+
+    private fun durableSubtitleTarget(videoUri: String, displayName: String): File {
+        val directory = File(activity.applicationContext.filesDir, SUBTITLES_DIR)
+        if (!directory.exists()) directory.mkdirs()
+        val rawName = displayName.substringAfterLast('/').substringAfterLast('\\')
+        val safeName = rawName
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trim('_', '.')
+            .ifBlank { "subtitle.ass" }
+        return File(directory, "${sourceSubtitleId(videoUri)}_$safeName")
+    }
+
+    private fun copySubtitleToDurable(videoUri: String, source: Uri, displayName: String): File? {
+        if (videoUri.isBlank()) return null
+        val target = durableSubtitleTarget(videoUri, displayName)
+        return runCatching {
+            val input = when (source.scheme) {
+                null, "file" -> source.path?.let { File(it).inputStream() }
+                else -> activity.contentResolver.openInputStream(source)
+            } ?: return@runCatching null
+            input.use { from ->
+                target.outputStream().use { to -> from.copyTo(to) }
+            }
+            target
+        }.getOrNull()
+    }
+
+    private fun moveSubtitleForSource(videoUri: String, file: File): File {
+        val target = durableSubtitleTarget(videoUri, file.name)
+        if (target.absolutePath == file.absolutePath) return file
+        return runCatching {
+            file.copyTo(target, overwrite = true)
+            runCatching { file.delete() }
+            target
+        }.getOrDefault(file)
     }
 
     private fun queryDisplayName(uri: Uri): String? = activity.contentResolver.query(

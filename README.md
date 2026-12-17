@@ -1,98 +1,104 @@
-# Hiyori (日和) Android
+# Hiyori Android
 
-Hiyori is a local-first Android immersion player for Japanese and Mandarin. Its interaction model combines Miteiru's clickable, reading-aware subtitles with the compact mobile workflow and sentence-mining patterns demonstrated by jidoujisho.
+Hiyori is a fast, lightweight, video-player-first Android app for Japanese immersion and Anki sentence mining. It plays local videos with interactive Japanese subtitles, lets you look up words with furigana and pitch accent, attaches online subtitle files, explains lines with an optional AI provider, and exports mined cards (text, audio clip, video frame) to AnkiDroid.
 
-> Status: functional alpha, version `0.7.0-alpha01`. The Flutter presentation layer and Kotlin/Media3 host now support local playback, SRT/WebVTT/ASS/SSA import including JPSC-style language tracks, Media3 subtitle-track selection, fullscreen player handoff, configurable seek/speed/volume, A-B repeat, fullscreen control lock, subtitle styling, transcript navigation, alpha persistence, and JSON/CSV card portability. Automated Kotlin and Flutter tests pass. Production language packs, Room/DataStore, dual subtitles, accurate libass rendering, card media capture, AnkiDroid integration, and real-device validation remain roadmap work.
+The app uses a **hybrid online/offline** architecture on **Android 12 through Android 16 (API 31–36)**: the base APK stays lean, and dictionaries, subtitles and AI are fetched on demand (with caching for offline reuse).
 
-## Clean implementation and licensing
+## Architecture
 
-This repository does not copy source code or assets from either reference project:
+```text
+Flutter / Dart (flutter_module)
+├── Video Library / Recent playback / Saved Cards / Settings
+├── Portrait transcript reader + Landscape fullscreen + Auto-PiP HUD
+├── Tap-to-lookup dictionary sheet + AI explanation tab
+└── Online subtitle search sheet
+        │ MethodChannel: dev.rizurinn.hiyori/app
+        │ MethodChannel: dev.rizurinn.hiyori/system (orientation, PiP)
+        ▼
+Kotlin Android host (app)
+├── MainActivity (API 31+ auto-PiP via PictureInPictureParams, insets controller)
+├── HiyoriNativeBridge (SAF pickers, subtitle persistence, HTTP clients, Anki, settings)
+│   ├── SubtitleWebClient + SubtitleDnsFallback (Jimaku REST, Kitsunekko, DoH fallback)
+│   ├── AiTranslationClient + AiCacheDb (Gemini, OpenAI-compatible, SQLite cache)
+│   ├── MediaSource / LocalStore (durable library + subtitles + preferences)
+│   └── AnkiDroidApi + AnkiMediaExtractor (audio clip + video frame)
+└── HiyoriPlayerView (Media3/ExoPlayer platform view, SurfaceView, 200 ms progress ticker)
+```
 
-- `jidoujisho` is GPL-3.0 and is used for UI/UX and workflow research.
-- `Miteiru` is CC BY-NC-SA 4.0 and is used for product and feature research.
-- Hiyori is a new hybrid Flutter/Kotlin codebase. Review all dependency and dataset licences before selecting the final project licence or distributing dictionary data.
+The app is SAF-based (no broad storage permissions) and declares only `INTERNET` and `ACCESS_NETWORK_STATE`. Cleartext HTTP is permitted through `res/xml/network_security_config.xml` so local or custom endpoints (for example `http://<host>:<port>/v1`) work on Android 15/16.
 
-The repository currently has no final open-source licence. Treat it as not licensed for redistribution until a licence file is added.
+## Features
 
-## Implemented alpha features
+### Player and transcript
 
-- Flutter mobile UI hosted by an Android `FlutterActivity`
-- Kotlin bridge for Android Storage Access Framework operations and local persistence
-- Media3/ExoPlayer video surface embedded in Flutter through a platform view
-- Local `video/*` opening, including videos sent to Hiyori from another Android app
-- External SRT, WebVTT, ASS, and SSA import with a searchable cue timeline
-- JPSC/JPCH-style ASS filtering for Japanese and Mandarin dialogue styles in the same script
-- Media3 internal subtitle-track discovery and selection for supported MKV/MP4 tracks
-- Separate subtitle rendering: interactive Flutter overlay for parsed external files, Media3 `SubtitleView` for internal tracks
-- Japanese and Mandarin study modes; switching language reparses the current ASS/SSA script
-- Interactive subtitle tokens and an offline fallback dictionary
-- Previous, repeat, and next cue controls plus configurable ±5/10/30-second seek and double-tap seek
-- Fullscreen landscape route with hidden app chrome and Android system bars
-- Fullscreen control lock that suppresses gestures and controls until explicitly unlocked
-- Player handoff across normal/fullscreen surfaces for position, play state, speed, volume, resize mode, selected subtitle track, and A-B repeat boundaries
-- Playback speed from 0.5x to 2.0x, volume/mute, Fit/Zoom/Fill resize modes, and A-B range repeat
-- Subtitle offset in 250 ms increments, bounded to ±10 seconds
-- Persistent subtitle size from 0.75x to 2.00x and bottom position from 2% to 45%, applied to external overlays and internal Media3 subtitles
-- Optional pause-on-lookup
-- Playback resume keyed by the local video URI
-- Persistent alpha storage for language, cards, playback speed, volume, seek interval, subtitle offset/style, and progress
-- Browser deep links for Nekomoe JPSC, Jimaku, and Kitsunekko subtitle searches; Hiyori does not scrape or redistribute files
-- Mining cards containing expression, reading, meaning, sentence, language, source, and timestamp
-- JSON export format `hiyori-cards/1`
-- CSV import/export with quoted commas, quotes, multiline values, UTF-8 BOM, and Windows line endings
-- Import deduplication by expression, sentence, language, and timestamp
-- No Internet permission in the current local-first alpha
+- Opens local videos from the Library in **Portrait first**, with a 16:9 viewport, compact transport controls and a synchronized, auto-scrolling interactive transcript below.
+- Transcript rows show a clickable `mm:ss` timestamp badge (tap to seek), Japanese tokens with furigana above kanji (toggle **Furigana / Kana / Romaji** readings), tap-to-lookup into the dictionary and AI sheet, and AI translation previews once a line has been translated. The active row is highlighted and kept in view.
+- Rotate to **Landscape fullscreen** at any time; one persistent video surface is kept across Portrait / Landscape / PiP so playback never restarts or leaves a ghost frame.
+- **Android 12+ Auto-PiP**: entering Picture-in-Picture renders the video full-bleed with a compact subtitle scrim inside the lower edge of the frame (hidden when no cue is active).
+- ExoPlayer's built-in `SubtitleView` is disabled so embedded MKV softsubs never double-render underneath Hiyori's interactive overlay; concurrent cues stack vertically in a Column.
+- Live position and duration from a 200 ms native progress ticker drive the clock and slider (including after ready, seek, rotation and PiP changes).
+- Controls: play/pause, previous/next cue, configurable seek interval, speed, volume/mute, Fit/Zoom/Fill resize, A-B repeat, subtitle offset, subtitle size/position, control lock.
 
-## Card import and export
+### Subtitles
 
-Open **Cards** and choose one of these actions:
+- External `.srt`, `.ass`/`.ssa`, and `.vtt` import via SAF and online download.
+- Attached subtitles are copied into `filesDir/subtitles/<sourceId>_<filename>` and the durable path is stored on the library entry, so the subtitle is reloaded automatically after an app restart. The attached subtitle name is shown on the Library card.
+- **Online subtitle search** (Jimaku + Kitsunekko) with parallel requests, DNS-over-HTTPS fallback, timeouts and source-specific error messages.
+- **Online Subtitle Sources** settings card: password-masked **Jimaku API Key** (obtain one free at jimaku.cc) and an optional **Kitsunekko Base URL / mirror** (default `https://kitsunekko.net/dirlist.php?dir=subtitles%2Fjapanese%2F`). With a blank Jimaku key, search skips Jimaku cleanly, shows a non-blocking hint banner, and still returns Kitsunekko results.
 
-- **Import**: select a Hiyori JSON or CSV file. The result reports new cards, duplicates, and skipped rows.
-- **Export JSON**: create a portable `hiyori-cards/1` file through Android's document picker.
-- **Export CSV**: create a UTF-8 CSV file through Android's document picker.
+### Dictionary and study tools
 
-Imports are limited to 10,000,000 characters. Imported cards replace matching local cards when their deduplication key is identical, allowing corrected meanings or readings to win.
+- On-demand **Resource Manager** in Settings to download `jmdict` SQLite and IPADIC lexicon packs, or import Yomichan `.zip` dictionaries into app storage. No large dictionary blobs are bundled in the APK.
+- IPADIC morphological segmentation, deinflection, SQLite FTS4 dictionary lookups, furigana and pitch-accent rendering.
+- **BYOK AI translation and grammar breakdown** supporting Google Gemini and OpenAI-compatible endpoints (editable Custom Base URL, so OpenRouter, DeepSeek, Groq or local Ollama work). Multiple provider profiles with automatic fallback, **Tes Respons** connection test, and SQLite caching of answers for instant offline reuse.
 
-## Build requirements
+### AnkiDroid sentence mining
+
+- One-tap mining from the dictionary sheet creates an AnkiDroid note with target word, reading, pitch accent, definition, full Japanese sentence and optional AI translation.
+- Captures a trimmed audio clip (`.m4a`/`.ogg` via `MediaExtractor` + `MediaMuxer`) for the active cue and a video frame screenshot (`.jpg`) at the cue timestamp, passed to AnkiDroid through `FileProvider`.
+- Configurable AnkiDroid field mapping (including audio and image fields), deck and note type.
+
+## Build and verify
+
+Requirements:
 
 - JDK 17
-- Android SDK Platform 36 and Build Tools 36
-- Flutter 3.50.2 / Dart 3.14.2
-- Gradle 9.5.0
-- Android Gradle Plugin 9.3.1
+- Android SDK Platform 36 and Build Tools 36 (platform toolchain)
+- Flutter 3.50.x / Dart 3.14.x
+- Gradle 9.5.0, Android Gradle Plugin 9.3.1
 
 Android configuration:
 
 - Application ID: `dev.rizurinn.hiyori`
-- Minimum Android: API 26 / Android 8.0
-- Target Android: API 35
-- Compile SDK: API 36, required by the embedded Flutter module
+- Minimum Android: API 31 (Android 12)
+- Target / Compile SDK: API 36 (Android 16)
 - Version: `0.7.0-alpha01` (`versionCode 7`)
 
-Create `local.properties` if necessary:
+Create `local.properties`:
 
 ```properties
 sdk.dir=/absolute/path/to/android-sdk
 ```
 
-The generated Flutter module configuration expects its SDK path in `flutter_module/.android/local.properties`:
+Flutter module SDK path (`flutter_module/.android/local.properties`):
 
 ```properties
 flutter.sdk=/absolute/path/to/flutter
 ```
 
-## Verify and build
-
-From the repository root:
+Build the Flutter module AAR first, then the Android app and tests (exact order used by the verification gate):
 
 ```bash
 cd flutter_module
-flutter pub get
-flutter analyze
+flutter analyze --no-pub
 flutter test
+flutter build aar --debug
 cd ..
-./gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+./gradlew --stop
 ```
+
+In restricted sandboxes without a writable `$HOME`, set `ANDROID_HOME` and `ANDROID_USER_HOME=/tmp/android-home` for the Flutter AAR and Gradle commands.
 
 The debug APK is written to:
 
@@ -100,87 +106,35 @@ The debug APK is written to:
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Latest verified debug artifact (10 December 2026):
-
-```text
-Version: 0.7.0-alpha01 (versionCode 7)
-Size: 161,511,475 bytes (154.03 MiB)
-SHA-256: 6a8fc121c8d42129d3e0c406d93335f79382d98629a3479138fd77c110025026
-Kotlin/JUnit: 23 passed, 0 failed
-Flutter: 7 passed, 0 failed
-Android Lint: 0 errors, 23 non-blocking warnings
-```
-
-The APK contains no `INTERNET`, broad storage, camera, or microphone permission. The only declared permission is AndroidX's app-scoped dynamic-receiver signature permission. The large debug size is expected because this universal Flutter APK includes debug runtime data and three ABIs; release distribution should use an Android App Bundle or ABI-split APKs.
-
-## Architecture
-
-```text
-Flutter / Dart
-├── navigation and mobile screens
-├── application state
-├── subtitle interaction and dictionary sheet
-└── cards, settings, and user-facing status
-        │ MethodChannel: dev.rizurinn.hiyori/app
-        ▼
-Kotlin Android host
-├── MainActivity
-├── HiyoriNativeBridge
-│   ├── file pickers and URI permissions
-│   ├── subtitle parsing and fallback language engine
-│   ├── card import/export
-│   └── LocalStore alpha persistence
-└── HiyoriPlayerView
-    └── Media3 / ExoPlayer platform view
-```
-
-The Compose prototype has been removed. Flutter is the only presentation layer; Kotlin owns Android integration, media playback, parsers, codecs, and persistence until those components are moved behind durable repositories.
-
-Key source locations:
+## Source layout
 
 ```text
 app/src/main/java/dev/rizurinn/hiyori/
-├── MainActivity.kt
+├── MainActivity.kt                 (orientation, fullscreen, API 31+ auto-PiP)
 ├── data/
-│   ├── CardExport.kt
-│   ├── LanguageEngine.kt
-│   ├── LocalStore.kt
-│   ├── PlaybackCue.kt
-│   ├── StudyModels.kt
-│   └── Subtitle.kt
+│   ├── LocalStore.kt               (library sources, preferences, subtitle paths, AI/subtitle settings)
+│   ├── MediaSource.kt              (library entry model + JSON codec)
+│   ├── Subtitle.kt, SubtitleWebClient.kt, SubtitleDnsFallback.kt
+│   ├── AiTranslationClient.kt, AiCacheDb.kt
+│   ├── anki/AnkiDroidApi.kt, AnkiMediaExtractor.kt, AnkiModels.kt
+│   └── dictionary/...              (on-demand lexicon/database, Yomichan import)
 └── hybrid/
-    ├── HiyoriNativeBridge.kt
-    └── HiyoriPlayerView.kt
+    ├── HiyoriNativeBridge.kt       (MethodChannel entry points)
+    ├── HiyoriPlayerView.kt         (Media3 player platform view)
+    └── PlayerStatePreserver.kt     (rotation/PiP resume state)
 
-flutter_module/
-├── lib/main.dart
-└── test/widget_test.dart
+flutter_module/lib/
+├── app_shell.dart                  (app shell, player, transcript feed, settings)
+├── reader/                         (ruby/furigana text widgets)
+├── dictionary/, ai/, subtitles/, library/, vocabulary/, player/, theme/
+└── [hidden: stored credential]
+flutter_module/test/                (widget + unit tests)
 ```
 
-See `docs/HYBRID_ARCHITECTURE.md` for channel contracts and ownership rules, and `docs/PRODUCT_PLAN.md` for milestones.
+## Known limitations
 
-## Current limitations
-
-- Persistence uses app-private `SharedPreferences`, not Room and DataStore.
-- Tokenisation and dictionary entries are demonstrations, not production Japanese or Mandarin language packs.
-- External ASS/SSA is parsed and can be passed to Media3, but complex positioning, karaoke, typesetting, effects, and font attachments are not rendered with libass/mpv fidelity.
-- Embedded MKV/MP4 text tracks can be discovered, selected, and rendered by Media3, but their cues are not yet exposed to Hiyori's interactive transcript, lookup, or mining pipeline.
-- Fullscreen player handoff is implemented in source but still requires device validation for position, play state, resize mode, and internal/external subtitle-track restoration.
-- There is no dual-subtitle mode, vertical volume/brightness gesture, Picture-in-Picture, frame step, temporary-speed gesture, screenshot capture, audio clipping, or AnkiDroid bridge. A-B repeat and fullscreen control lock are implemented but still need real-device lifecycle validation.
-- Subtitle search opens the user's browser; Hiyori has no in-app search results, downloader, or `.7z` extraction.
-- Card imports offer one conflict strategy: matching imported cards replace local values.
-- Video, subtitle, card picker, fullscreen, and track-selection workflows have not yet been exercised on an emulator or physical device.
-- The APK is universal, debug-signed, and includes three ABIs plus Flutter debug runtime data; it must not be treated as a production release.
-- The project has no final licence or complete third-party notices yet.
-
-## Next engineering priorities
-
-1. Run device smoke tests for video selection, ASS/JPSC import, internal MKV subtitle selection, subtitle Off, seeking, speed/volume, and fullscreen handoff on API 26, 30, 35, and 36.
-2. Add Android instrumentation tests for SAF URI persistence, Media3 lifecycle, subtitle renderer modes, Back-to-exit-fullscreen, and process recreation.
-3. Stabilise the immersion player with dual subtitles, gesture volume/brightness, Picture-in-Picture, frame step, temporary speed, and real-device validation of A-B repeat, control lock, and subtitle styling.
-4. Decide whether accurate ASS presentation justifies a libass/NDK renderer; keep Media3 as the compatibility fallback.
-5. Replace `SharedPreferences` card/progress storage with Room and settings with DataStore, including migrations.
-6. Add progress/loading state and cancellation for large imports and exports.
-7. Add Japanese and Mandarin production language packs after dataset licence audits.
-8. Add screenshot/audio mining and AnkiDroid export.
-9. Choose a project licence, add `THIRD_PARTY_NOTICES`, and configure signed AAB or ABI-split release builds.
+- Embedded MKV/MP4 text tracks can be selected and played by Media3, but they are shown through Media3's track selection only; interactive lookup requires an external `.srt`/`.ass`/`.vtt` file.
+- Complex ASS/SSA typesetting, karaoke, effects and font attachments are not rendered with libass fidelity.
+- Device-specific behaviours (60 fps playback, PiP transitions, AnkiDroid provider contract) are covered by unit/widget tests and architecture constraints; run on a physical Android 12–16 device for final sign-off.
+- The debug APK is universal, debug-signed and includes Flutter debug runtime data; use an AAB or ABI-split release build for distribution.
+- The repository has no final open-source licence; treat it as not licensed for redistribution until a licence file is added.

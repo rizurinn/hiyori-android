@@ -71,6 +71,7 @@ class SubtitleSearchPanel extends StatelessWidget {
     this.onLoadFiles,
     this.onClose,
     this.videoTitle,
+    this.jimakuKeyMissing = false,
   });
 
   final SubtitleSearchPhase phase;
@@ -86,6 +87,7 @@ class SubtitleSearchPanel extends StatelessWidget {
   final ValueChanged<SubtitleHit>? onLoadFiles;
   final VoidCallback? onClose;
   final String? videoTitle;
+  final bool jimakuKeyMissing;
 
   @override
   Widget build(BuildContext context) {
@@ -157,6 +159,16 @@ class SubtitleSearchPanel extends StatelessWidget {
                   onSubmit: onSearch,
                 ),
               ),
+              if (jimakuKeyMissing)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    HiyoriSpace.lg,
+                    0,
+                    HiyoriSpace.lg,
+                    HiyoriSpace.sm,
+                  ),
+                  child: _JimakuHintCard(palette: palette),
+                ),
               if (error != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(
@@ -447,6 +459,38 @@ class _HintCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _JimakuHintCard extends StatelessWidget {
+  const _JimakuHintCard({required this.palette});
+
+  final HiyoriPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('subtitle-jimaku-hint'),
+      padding: const EdgeInsets.all(HiyoriSpace.sm),
+      decoration: BoxDecoration(
+        color: palette.warningSoft,
+        border: Border.all(color: palette.warningBorder),
+        borderRadius: const BorderRadius.all(Radius.circular(12)),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(Icons.info_outline_rounded, color: palette.warning, size: 20),
+          const SizedBox(width: HiyoriSpace.sm),
+          Expanded(
+            child: Text(
+              'Jimaku API key belum diatur — pencarian tetap berjalan lewat '
+              'Kitsunekko. Atur key di Pengaturan › Sumber Subtitle Online.',
+              style: TextStyle(color: palette.textPrimary, fontSize: 13),
+            ),
+          ),
+        ],
       ),
     );
   }

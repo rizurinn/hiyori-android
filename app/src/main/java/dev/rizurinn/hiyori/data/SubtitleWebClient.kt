@@ -64,7 +64,7 @@ class SubtitleWebClient(
     private val connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
     private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
     private val jimakuBaseUrl: String = "https://jimaku.cc",
-    private val kitsunekkoBaseUrl: String = "https://kitsunekko.net",
+    private val kitsunekkoBaseUrl: String = DEFAULT_KITSU_NEKKO_URL,
     private val ioExecutor: Executor = DEFAULT_EXECUTOR,
     private val dnsFallback: SubtitleDnsFallback = SubtitleDnsFallback(),
 ) {
@@ -75,17 +75,23 @@ class SubtitleWebClient(
         // Both providers in parallel on the IO executor: a slow or dead Jimaku no
         // longer serialises a 6-16s timeout in front of Kitsunekko (the on-device
         // "0 KB/s … habis waktu" report was exactly this sequential wait).
-        val jimakuFuture = CompletableFuture.supplyAsync({ runCatching { searchJimaku(trimmed) } }, ioExecutor)
+        // Jimaku is BYOK: without a key it is skipped cleanly so Kitsunekko still
+        // answers instead of the whole search failing on a 401.
+        val jimakuFuture = jimakuApiKey
+            ?.takeIf { it.isNotBlank() }
+            ?.let { key ->
+                CompletableFuture.supplyAsync({ runCatching { searchJimaku(trimmed) } }, ioExecutor)
+            }
         val kitsuFuture = CompletableFuture.supplyAsync({ runCatching { searchKitsunekko(trimmed) } }, ioExecutor)
-        val jimakuResult = jimakuFuture.get()
+        val jimakuResult = jimakuFuture?.get()
         val kitsuResult = kitsuFuture.get()
         val results = mutableListOf<SubtitleHit>()
-        results += jimakuResult.getOrDefault(emptyList())
+        jimakuResult?.getOrDefault(emptyList())?.let(results::addAll)
         results += kitsuResult.getOrDefault(emptyList())
         if (results.isEmpty()) {
             // Both answered but found nothing: an empty result (the Flutter side
             // shows its own empty state). Only a provider failure surfaces here.
-            jimakuResult.exceptionOrNull()?.let { throw it }
+            jimakuResult?.exceptionOrNull()?.let { throw it }
             kitsuResult.exceptionOrNull()?.let { throw it }
         }
         return results
@@ -108,7 +114,7 @@ class SubtitleWebClient(
 
     /** Titles under the Japanese directory whose name matches [query]. */
     fun searchKitsunekko(query: String): List<SubtitleHit> = guarded("kitsunekko") {
-        val html = get(url = "$kitsunekkoBaseUrl/dirlist.php?dir=${urlEncode(KITSUNEKKO_DIR)}")
+        val html = get(url = kitsunekkoListingUrl())
         val normalized = query.lowercase().filterNot { it.isWhitespace() }
         KITSUNEKKO_LINK.findAll(html)
             .mapNotNull { match ->
@@ -120,7 +126,7 @@ class SubtitleWebClient(
                     source = "kitsunekko",
                     entryName = name,
                     fileName = name,
-                    url = resolveUrl("$kitsunekkoBaseUrl/dirlist.php?dir=${urlEncode(KITSUNEKKO_DIR)}", href),
+                    url = resolveUrl(kitsunekkoListingUrl(), href),
                     isArchive = false,
                     language = "ja",
                 )
@@ -254,6 +260,12 @@ class SubtitleWebClient(
     private fun jimakuAuthFor(hit: SubtitleHit): String? =
         jimakuApiKey?.takeIf { it.isNotBlank() && hit.source == "jimaku" }
 
+    private fun kitsunekkoListingUrl(): String {
+        val configured = kitsunekkoBaseUrl.trim().ifBlank { DEFAULT_KITSU_NEKKO_URL }
+        if (configured.contains("dirlist.php", ignoreCase = true)) return configured
+        return "${configured.trimEnd('/')}/dirlist.php?dir=${urlEncode(KITSUNEKKO_DIR)}"
+    }
+
     private fun get(url: String, authHeader: String? = null): String {
         val connection = open(url, authHeader)
         try {
@@ -358,6 +370,7 @@ class SubtitleWebClient(
         const val MAX_DOWNLOAD_BYTES: Long = 20L * 1024 * 1024
         private const val MAX_ENTRIES_PER_SEARCH = 5
         private const val MAX_KITSUNEKKO_HITS = 40
+        const val DEFAULT_KITSU_NEKKO_URL = "https://kitsunekko.net/dirlist.php?dir=subtitles%2Fjapanese%2F"
         private const val KITSUNEKKO_DIR = "subtitles/japanese/"
         private val SUBTITLE_NAME = Regex("""\.(ass|srt|vtt)$""", RegexOption.IGNORE_CASE)
         private val KITSUNEKKO_LINK = Regex("""<a\s+href="([^"]+)"[^>]*>([^<]*)</a>""", RegexOption.IGNORE_CASE)

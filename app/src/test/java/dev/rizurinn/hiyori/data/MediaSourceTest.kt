@@ -201,4 +201,48 @@ class MediaSourceTest {
         assertNull(attached.single().subtitleName)
         assertFalse(attached.single().hasSubtitle)
     }
+
+    @Test
+    fun `durable subtitle path round trips across app restart reload`() {
+        // Regression: a SAF picker grant alone dies after restart; the durable
+        // copy in filesDir/subtitles must be persisted on the MediaSource.
+        val durablePath = "/data/user/0/dev.rizurinn.hiyori/files/subtitles/1a2b_episode-01.ass"
+        val attached = MediaSourceStore.attachSubtitle(
+            listOf(source(uri = "content://media/episode-01.mp4", updatedAt = 1L)),
+            "content://media/episode-01.mp4",
+            "episode-01.ass",
+            2L,
+            subtitleUri = "content://media/episode-01.ass",
+            subtitlePath = durablePath,
+        )
+
+        // encode/decode is exactly what LocalStore does across process death.
+        val reloaded = MediaSourceStore.decode(MediaSourceStore.encode(attached)).single()
+
+        assertEquals("episode-01.ass", reloaded.subtitleName)
+        assertEquals("content://media/episode-01.ass", reloaded.subtitleUri)
+        assertEquals(durablePath, reloaded.subtitlePath)
+        assertEquals(durablePath, reloaded.toPayload()["subtitlePath"])
+        assertEquals(true, reloaded.toPayload()["hasSubtitle"])
+    }
+
+    @Test
+    fun `attachSubtitle with a null literal clears the durable path too`() {
+        val attached = MediaSourceStore.attachSubtitle(
+            listOf(
+                source(
+                    uri = "a.mp4",
+                    subtitleName = "a.ass",
+                    subtitleUri = "content://a.ass",
+                    updatedAt = 1L,
+                ).copy(subtitlePath = "/files/subtitles/x_a.ass"),
+            ),
+            "a.mp4",
+            "null",
+            2L,
+        )
+
+        assertNull(attached.single().subtitleName)
+        assertNull(attached.single().subtitlePath)
+    }
 }

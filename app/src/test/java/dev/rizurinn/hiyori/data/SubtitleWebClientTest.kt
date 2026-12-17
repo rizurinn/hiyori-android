@@ -127,6 +127,24 @@ class SubtitleWebClientTest {
     }
 
     @Test
+    fun `empty jimaku key skips jimaku cleanly and returns kitsunekko hits`() {
+        route("/api/entries/search") { respond(it, 401, "missing api key") }
+        route("/dirlist.php") { respond(it, 200, kitsunekkoHtml) }
+
+        val hits = client(apiKey = "  ").search("Spy x Family")
+
+        assertEquals(1, hits.size)
+        assertEquals("kitsunekko", hits.single().source)
+        assertEquals("Spy x Family", hits.single().entryName)
+        assertTrue(
+            "Jimaku endpoint must not be called without a key: $requests",
+            requests.none { it.startsWith("/api/entries/search") },
+        )
+        assertEquals(1, requests.size)
+        assertTrue(requests.single().startsWith("/dirlist.php"))
+    }
+
+    @Test
     fun `falls through to kitsunekko when jimaku returns an empty list`() {
         route("/api/entries/search") { respond(it, 200, "[]") }
         route("/dirlist.php") { respond(it, 200, kitsunekkoHtml) }

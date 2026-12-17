@@ -55,6 +55,19 @@ void main() {
     expect(repeatSeekTarget(4500, 4000, 4000), isNull);
   });
 
+  test('activeCuesFor stacks concurrent overlapping cues in start order', () {
+    final state = AppState()
+      ..cues = const <SubtitleCue>[
+        SubtitleCue(index: 0, startMs: 1000, endMs: 4000, text: 'A'),
+        SubtitleCue(index: 1, startMs: 2000, endMs: 3000, text: 'B'),
+        SubtitleCue(index: 2, startMs: 5000, endMs: 6000, text: 'C'),
+      ];
+
+    expect(state.activeCuesFor(2500).map((cue) => cue.text), ['A', 'B']);
+    expect(state.activeCuesFor(4500), isEmpty);
+    expect(state.activeCuesFor(5500).map((cue) => cue.text), ['C']);
+  });
+
   test('player handoff retains A-B repeat boundaries', () {
     const snapshot = PlayerSnapshot(positionMs: 3500, isPlaying: true);
     final handoff = PlayerHandoff.fromSnapshot(
@@ -449,4 +462,250 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets(
+    'video opens in portrait with transcript rows below the player',
+    (tester) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(hiyoriChannel, (call) async {
+            if (call.method == 'tokenize') {
+              final text = (call.arguments as Map)['text'].toString();
+              return <Object?>[
+                for (final word in text.split(' '))
+                  <String, Object?>{
+                    'surface': word,
+                    'reading': 'よみ',
+                    'startOffset': 0,
+                    'endOffset': word.length,
+                  },
+              ];
+            }
+            return null;
+          });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(hiyoriSystemChannel, (call) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          ..setMockMethodCallHandler(hiyoriChannel, null)
+          ..setMockMethodCallHandler(hiyoriSystemChannel, null);
+      });
+
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final state = AppState()
+        ..mediaUri = 'content://media/episode-01.mp4'
+        ..fullscreenPlayer = true
+        ..cues = const <SubtitleCue>[
+          SubtitleCue(index: 0, startMs: 1500, endMs: 3000, text: 'こんにちは'),
+          SubtitleCue(index: 1, startMs: 3500, endMs: 5000, text: 'さようなら'),
+        ]
+        ..currentCueIndex = 0;
+
+      expect(state.playerOrientation, 'portrait');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: HiyoriTheme.light(),
+          home: Material(
+            child: ListenableBuilder(
+              listenable: state,
+              builder: (context, _) => PlayerCard(
+                state: state,
+                fullscreen: true,
+                surfaceBuilder: (uri) => KeyedSubtree(
+                  key: state.playerSurfaceKey,
+                  child: Text('surface:$uri', textDirection: TextDirection.ltr),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('portrait-transcript-feed')), findsOneWidget);
+      expect(find.byKey(const Key('portrait-transcript-list')), findsOneWidget);
+      expect(find.byKey(const Key('transcript-row-0')), findsOneWidget);
+      expect(find.byKey(const Key('transcript-time-0')), findsOneWidget);
+      expect(find.text('00:01'), findsOneWidget);
+      // Tokens render with their reading above the surface.
+      expect(find.text('こんにちは'), findsOneWidget);
+
+      // Tapping the cue timestamp seeks the player to that cue.
+      await tester.tap(find.byKey(const Key('transcript-time-1')));
+      await tester.pump();
+      expect(state.positionNotifier.value, 3500);
+      expect(state.activeCueNotifier.value, 1);
+
+      // Reading mode cycles Furigana -> Kana -> Romaji.
+      await tester.tap(find.byKey(const Key('transcript-reading-mode')));
+      await tester.pump();
+      expect(find.text('Kana'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('transcript-reading-mode')));
+      await tester.pump();
+      expect(find.text('Romaji'), findsOneWidget);
+      expect(kanaToRomaji('こんにちは'), 'konnichiha');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'PiP renders the video full-bleed with a compact overlay hidden without a cue',
+    (tester) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(hiyoriChannel, (call) async => null);
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(hiyoriChannel, null),
+      );
+
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final state = AppState()
+        ..mediaUri = 'content://media/episode-01.mp4'
+        ..fullscreenPlayer = true
+        ..pipMode = true
+        ..cues = const <SubtitleCue>[
+          SubtitleCue(index: 0, startMs: 1000, endMs: 3000, text: 'こんにちは'),
+        ]
+        ..positionNotifier.value = 1500;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: HiyoriTheme.light(),
+          home: Material(
+            child: ListenableBuilder(
+              listenable: state,
+              builder: (context, _) => PlayerCard(
+                state: state,
+                fullscreen: true,
+                surfaceBuilder: (uri) => KeyedSubtree(
+                  key: state.playerSurfaceKey,
+                  child: Text('surface:$uri', textDirection: TextDirection.ltr),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Video fills a Positioned.fill inside the Stack: no bottom black bar.
+      final surface = find.text('surface:content://media/episode-01.mp4');
+      expect(surface, findsOneWidget);
+      expect(
+        find.ancestor(of: surface, matching: find.byType(Positioned)),
+        findsWidgets,
+      );
+      expect(find.byKey(const Key('pip-subtitle-overlay')), findsOneWidget);
+      expect(find.text('こんにちは'), findsOneWidget);
+
+      // No active cue: the overlay disappears completely.
+      state.positionNotifier.value = 5000;
+      await tester.pump();
+      expect(find.byKey(const Key('pip-subtitle-overlay')), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('subtitle sources card saves Jimaku key and Kitsunekko mirror', (
+    tester,
+  ) async {
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(hiyoriChannel, (call) async {
+          calls.add(call);
+          if (call.method == 'getSubtitleSourceSettings') {
+            return <String, Object?>{
+              'jimakuApiKeySet': false,
+              'kitsunekkoBaseUrl': AppState.defaultKitsunekkoBaseUrl,
+            };
+          }
+          if (call.method == 'saveSubtitleSourceSettings') {
+            final args = (call.arguments as Map).cast<String, Object?>();
+            final key = args['jimakuApiKey']?.toString() ?? '';
+            return <String, Object?>{
+              'jimakuApiKeySet': key.isNotEmpty,
+              'kitsunekkoBaseUrl': args['kitsunekkoBaseUrl']?.toString(),
+            };
+          }
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(hiyoriChannel, null),
+    );
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final state = AppState();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: HiyoriTheme.light(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SubtitleSourcesCard(state: state),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final keyField = tester.widget<TextField>(
+      find.byKey(const Key('jimaku-api-key-field')),
+    );
+    expect(keyField.obscureText, isTrue);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('kitsunekko-url-field')))
+          .controller!
+          .text,
+      AppState.defaultKitsunekkoBaseUrl,
+    );
+
+    await tester.enterText(
+      find.byKey(const Key('jimaku-api-key-field')),
+      'jmk-test-key',
+    );
+    await tester.enterText(
+      find.byKey(const Key('kitsunekko-url-field')),
+      'https://mirror.example/dirlist.php',
+    );
+    await tester.ensureVisible(find.byKey(const Key('subtitle-sources-save')));
+    await tester.tap(find.byKey(const Key('subtitle-sources-save')));
+    await tester.pumpAndSettle();
+
+    final save = calls.firstWhere(
+      (call) => call.method == 'saveSubtitleSourceSettings',
+    );
+    final args = (save.arguments as Map).cast<String, Object?>();
+    expect(args['jimakuApiKey'], 'jmk-test-key');
+    expect(args['kitsunekkoBaseUrl'], 'https://mirror.example/dirlist.php');
+    expect(state.jimakuApiKeySet, isTrue);
+    expect(state.kitsunekkoBaseUrl, 'https://mirror.example/dirlist.php');
+    expect(
+      find.text('Pengaturan subtitle online berhasil disimpan'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('jimaku-api-key-field')))
+          .controller!
+          .text,
+      isEmpty,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

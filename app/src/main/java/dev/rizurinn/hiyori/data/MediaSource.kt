@@ -9,6 +9,7 @@ data class MediaSource(
     val title: String,
     val subtitleName: String? = null,
     val subtitleUri: String? = null,
+    val subtitlePath: String? = null,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val updatedAt: Long = 0L,
@@ -27,6 +28,7 @@ data class MediaSource(
         "title" to title,
         "subtitleName" to sanitizeSubtitleName(subtitleName),
         "subtitleUri" to sanitizeSubtitleName(subtitleUri),
+        "subtitlePath" to sanitizeSubtitleName(subtitlePath),
         "positionMs" to positionMs,
         "durationMs" to durationMs,
         "progress" to progress.toDouble(),
@@ -39,6 +41,7 @@ data class MediaSource(
         .put("title", title)
         .put("subtitleName", subtitleName ?: JSONObject.NULL)
         .put("subtitleUri", subtitleUri ?: JSONObject.NULL)
+        .put("subtitlePath", subtitlePath ?: JSONObject.NULL)
         .put("positionMs", positionMs)
         .put("durationMs", durationMs)
         .put("updatedAt", updatedAt)
@@ -80,6 +83,7 @@ object MediaSourceStore {
                     ?: uri.substringAfterLast('/'),
                 subtitleName = sanitizeSubtitleName(item.optString("subtitleName")),
                 subtitleUri = sanitizeSubtitleName(item.optString("subtitleUri")),
+                subtitlePath = sanitizeSubtitleName(item.optString("subtitlePath")),
                 positionMs = item.optLong("positionMs").coerceAtLeast(0L),
                 durationMs = item.optLong("durationMs").coerceAtLeast(0L),
                 updatedAt = item.optLong("updatedAt").coerceAtLeast(0L),
@@ -113,12 +117,22 @@ object MediaSourceStore {
         subtitleName: String?,
         now: Long,
         subtitleUri: String? = null,
+        subtitlePath: String? = null,
     ): List<MediaSource> {
         val existing = sources.firstOrNull { it.uri == uri } ?: return sources
-        if (existing.subtitleName == subtitleName && existing.subtitleUri == subtitleUri) return sources
+        val cleanName = sanitizeSubtitleName(subtitleName)
+        val cleanUri = sanitizeSubtitleName(subtitleUri)
+        val cleanPath = sanitizeSubtitleName(subtitlePath)
+        if (existing.subtitleName == cleanName &&
+            existing.subtitleUri == cleanUri &&
+            existing.subtitlePath == cleanPath
+        ) {
+            return sources
+        }
         val updated = existing.copy(
-            subtitleName = sanitizeSubtitleName(subtitleName),
-            subtitleUri = sanitizeSubtitleName(subtitleUri),
+            subtitleName = cleanName,
+            subtitleUri = cleanUri,
+            subtitlePath = cleanPath,
             updatedAt = now,
         )
         return normalize(listOf(updated) + sources.filterNot { it.uri == uri })

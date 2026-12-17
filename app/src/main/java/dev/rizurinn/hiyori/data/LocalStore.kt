@@ -159,6 +159,7 @@ class LocalStore(context: Context) {
                     title = title.ifBlank { existing?.title ?: uri.lastPathSegment.orEmpty() },
                     subtitleName = subtitleName ?: existing?.subtitleName,
                     subtitleUri = existing?.subtitleUri,
+                    subtitlePath = existing?.subtitlePath,
                     positionMs = loadPlaybackPosition(uri),
                     durationMs = existing?.durationMs ?: 0L,
                     updatedAt = System.currentTimeMillis(),
@@ -179,14 +180,20 @@ class LocalStore(context: Context) {
         )
     }
 
-    fun recordSourceSubtitle(uri: Uri, subtitleName: String?, subtitleUri: String? = null) {
+    fun recordSourceSubtitle(
+        uri: Uri,
+        subtitleName: String?,
+        subtitleUri: String? = null,
+        subtitlePath: String? = null,
+    ) {
         saveSources(
             MediaSourceStore.attachSubtitle(
                 loadSources(),
                 uri.toString(),
                 subtitleName,
                 System.currentTimeMillis(),
-                subtitleUri,
+                subtitleUri = subtitleUri,
+                subtitlePath = subtitlePath,
             ),
         )
     }
@@ -200,6 +207,17 @@ class LocalStore(context: Context) {
 
     fun saveJimakuApiKey(value: String?) {
         preferences.edit().putString(KEY_JIMAKU_API_KEY, value?.takeIf { it.isNotBlank() }).apply()
+    }
+
+    /** Optional override for Kitsunekko; empty means the public directory URL. */
+    fun loadKitsunekkoBaseUrl(): String =
+        preferences.getString(KEY_KITSU_NEKKO_BASE_URL, null)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: SubtitleWebClient.DEFAULT_KITSU_NEKKO_URL
+
+    fun saveKitsunekkoBaseUrl(value: String?) {
+        preferences.edit().putString(KEY_KITSU_NEKKO_BASE_URL, value?.trim()?.takeIf { it.isNotBlank() }).apply()
     }
 
     /** BYOK AI assistant settings (provider, key, model, endpoint, target language). */
@@ -327,5 +345,6 @@ class LocalStore(context: Context) {
         const val KEY_PITCH_VISIBLE = "pitch_visible"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_ANKI_MAPPING = "anki_mapping"
+        const val KEY_KITSU_NEKKO_BASE_URL = "kitsunekko_base_url"
     }
 }

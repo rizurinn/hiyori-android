@@ -276,10 +276,15 @@ class PlayerSnapshot {
   final String subtitleMode;
   final List<TextTrackInfo> textTracks;
 
-  PlayerSnapshot copyWith({bool? isPlaying, double? speed, double? volume}) =>
-      PlayerSnapshot(
-        positionMs: positionMs,
-        durationMs: durationMs,
+  PlayerSnapshot copyWith({
+    int? positionMs,
+    int? durationMs,
+    bool? isPlaying,
+    double? speed,
+    double? volume,
+  }) => PlayerSnapshot(
+        positionMs: positionMs ?? this.positionMs,
+        durationMs: durationMs ?? this.durationMs,
         isPlaying: isPlaying ?? this.isPlaying,
         playbackState: playbackState,
         speed: speed ?? this.speed,
@@ -369,7 +374,7 @@ class AppState extends ChangeNotifier {
   bool fullscreenPlayer = false;
 
   /// Player orientation preference: `portrait`, `landscape` or `auto` (Phase 6).
-  String playerOrientation = 'landscape';
+  String playerOrientation = 'portrait';
 
   /// True while the activity renders in the Android floating window (PiP).
   bool pipMode = false;
@@ -377,6 +382,11 @@ class AppState extends ChangeNotifier {
   int currentCueIndex = 0;
   String? mediaUri;
   int pendingResumeMs = 0;
+  static const String defaultKitsunekkoBaseUrl =
+      'https://kitsunekko.net/dirlist.php?dir=subtitles%2Fjapanese%2F';
+  bool jimakuApiKeySet = false;
+  String kitsunekkoBaseUrl = defaultKitsunekkoBaseUrl;
+  final Map<int, String> cueTranslations = <int, String>{};
   String? subtitleUri;
   String? subtitleName;
   String? subtitleMimeType;
@@ -527,8 +537,20 @@ class AppState extends ChangeNotifier {
     notice = resumeMs > 0
         ? 'Video dimuat. Resume di ${formatTime(resumeMs)}.'
         : 'Video dimuat. Tambahkan subtitle SRT/VTT/ASS.';
-    if (savedSubtitle == null || savedSubtitle.isEmpty) return;
+    if (savedSubtitle == null || savedSubtitle.isEmpty) {
+      subtitleUri = null;
+      subtitleName = null;
+      cues = const <SubtitleCue>[];
+      currentCueIndex = -1;
+      activeCueNotifier.value = -1;
+      return;
+    }
     if (!subtitleReadable) {
+      subtitleUri = null;
+      subtitleName = subtitleTitle;
+      cues = const <SubtitleCue>[];
+      currentCueIndex = -1;
+      activeCueNotifier.value = -1;
       relinkPrompt = RelinkPrompt(
         source: source,
         kind: RelinkKind.subtitle,
@@ -774,6 +796,13 @@ class AppState extends ChangeNotifier {
       themeMode = HiyoriThemeMode.fromName(map['themeMode']?.toString());
       ankiMapping = AnkiMapping.fromJson(map['ankiMapping']?.toString());
       ankiStatus = AnkiStatus.fromName(map['ankiStatus']?.toString());
+      try {
+        final settings = await hiyoriChannel
+            .invokeMapMethod<Object?, Object?>('getSubtitleSourceSettings');
+        if (settings != null) _applySubtitleSourceSettings(settings);
+      } on Exception {
+        // Older hosts without the channel keep the defaults.
+      }
       _bootstrapped = true;
     } on PlatformException catch (error) {
       errorMessage = 'Gagal memulai Hiyori: ${error.message ?? error.code}';
@@ -824,11 +853,15 @@ class AppState extends ChangeNotifier {
     try {
       final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
         'pickSubtitle',
-        {'language': language.nativeCode},
+        {
+          'language': language.nativeCode,
+          if (mediaUri != null) 'videoUri': mediaUri,
+        },
       );
       if (result == null) return;
       _applySubtitlePayload(result);
       notice = '${cues.length} baris ${subtitleName ?? 'subtitle'} dimuat.';
+      await refreshSources();
     } on PlatformException catch (error) {
       errorMessage = error.message ?? 'Gagal membuka subtitle.';
     }
@@ -947,6 +980,11 @@ class AppState extends ChangeNotifier {
       aiExplanation = result == null
           ? null
           : AiExplanation.fromMap(result);
+      final translation = aiExplanation?.translation.trim() ?? '';
+      if (translation.isNotEmpty) {
+        final activeIndex = cues.indexWhere((cue) => cue.text == sentence);
+        if (activeIndex >= 0) cueTranslations[activeIndex] = translation;
+      }
     } on PlatformException catch (error) {
       aiError = error.message ?? 'Permintaan AI gagal.';
       aiExplanation = null;
@@ -992,6 +1030,80 @@ class AppState extends ChangeNotifier {
       hiyoriChannel
           .invokeMapMethod<Object?, Object?>('testAiProfile', profile)
           .catchError((Object error) => null);
+
+  void _applySubtitleSourceSettings(Map<Object?, Object?> map) {
+    jimakuApiKeySet = map['jimakuApiKeySet'] == true;
+    final raw = map['kitsunekkoBaseUrl']?.toString().trim() ?? '';
+    kitsunekkoBaseUrl = raw.isEmpty ? defaultKitsunekkoBaseUrl : raw;
+  }
+
+  /// Loads the online subtitle source settings (Jimaku key presence + mirror).
+  Future<Map<Object?, Object?>?> loadSubtitleSourceSettings() async {
+    try {
+      final map = await hiyoriChannel
+          .invokeMapMethod<Object?, Object?>('getSubtitleSourceSettings');
+      if (map == null) return null;
+      _applySubtitleSourceSettings(map);
+      notifyListeners();
+      return map;
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// Persists the Jimaku API key (when non-empty) and the Kitsunekko mirror.
+  Future<bool> saveSubtitleSourceSettings({
+    String jimakuApiKey = '',
+    bool clearJimakuApiKey = false,
+    String? kitsunekkoBaseUrl,
+  }) async {
+    try {
+      final map = await hiyoriChannel
+          .invokeMapMethod<Object?, Object?>('saveSubtitleSourceSettings', {
+        'jimakuApiKey': jimakuApiKey,
+        'clearJimakuApiKey': clearJimakuApiKey,
+        'kitsunekkoBaseUrl': kitsunekkoBaseUrl ?? this.kitsunekkoBaseUrl,
+      });
+      if (map != null) _applySubtitleSourceSettings(map);
+      notifyListeners();
+      return true;
+    } on PlatformException catch (error) {
+      errorMessage = error.message ?? 'Pengaturan subtitle gagal disimpan.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Cues active at [positionMs]; concurrent `.ass` lines stack in the overlay.
+  List<SubtitleCue> activeCuesFor(int positionMs) {
+    if (cues.isEmpty) return const <SubtitleCue>[];
+    final subtitleTime = positionMs - subtitleOffsetMs;
+    var low = 0;
+    var high = cues.length - 1;
+    var candidate = -1;
+    while (low <= high) {
+      final middle = (low + high) >> 1;
+      if (cues[middle].startMs <= subtitleTime) {
+        candidate = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    if (candidate < 0) return const <SubtitleCue>[];
+    final active = <SubtitleCue>[];
+    for (var i = candidate; i >= 0 && active.length < 6 && candidate - i < 12; i--) {
+      final cue = cues[i];
+      if (subtitleTime >= cue.startMs && subtitleTime < cue.endMs) {
+        active.add(cue);
+      }
+    }
+    return active.reversed.toList(growable: false);
+  }
+
+  List<SubtitleCue> get activeCues => activeCuesFor(positionNotifier.value);
+
+  String? translationForCue(int cueIndex) => cueTranslations[cueIndex];
 
   /// Nudges subtitle sync by [deltaMs] (the +-50 ms controls in the player).
   Future<void> nudgeSubtitleOffset(int deltaMs) async {
@@ -1524,6 +1636,7 @@ class AppState extends ChangeNotifier {
           expandedFiles: expandedKitsunekkoFiles,
           expandedLoading: expandedKitsunekkoLoading,
           videoTitle: forSource?.title ?? sourceTitle,
+          jimakuKeyMissing: !jimakuApiKeySet,
           onSearch: searchSubtitles,
           onDownload: (SubtitleHit hit) => downloadSubtitle(hit, linkTo: forSource),
           onLoadFiles: loadKitsunekkoFiles,
@@ -1681,6 +1794,7 @@ class HiyoriPlayerController {
 
   /// ExoPlayer's own state, pushed by [HiyoriPlayerView] instead of inferred from polling.
   void Function(bool isPlaying, double speed)? onPlaybackChanged;
+  void Function(int positionMs, int durationMs)? onPlaybackProgress;
   void Function(String message)? onPlayerError;
 
   Future<Object?> _onNativeCall(MethodCall call) async {
@@ -1694,6 +1808,11 @@ class HiyoriPlayerController {
           map['isPlaying'] == true,
           (map['speed'] as num?)?.toDouble() ?? 1,
         );
+      case 'playbackProgress':
+        onPlaybackProgress?.call(
+          (map['positionMs'] as num?)?.toInt() ?? 0,
+          (map['durationMs'] as num?)?.toInt() ?? 0,
+        );
       case 'playerError':
         onPlayerError?.call(
           map['message']?.toString() ?? 'Video tidak dapat diputar.',
@@ -1705,6 +1824,7 @@ class HiyoriPlayerController {
   void dispose() {
     _channel.setMethodCallHandler(null);
     onPlaybackChanged = null;
+    onPlaybackProgress = null;
     onPlayerError = null;
   }
 
@@ -2163,6 +2283,7 @@ class _PlayerCardState extends State<PlayerCard> {
     final active = HiyoriPlayerController(id);
     controller = active;
     active.onPlaybackChanged = applyPlaybackState;
+    active.onPlaybackProgress = _onNativePlaybackProgress;
     active.onPlayerError = (message) {
       if (!mounted) return;
       widget.state.showNotice(message);
@@ -2328,6 +2449,25 @@ class _PlayerCardState extends State<PlayerCard> {
     );
   }
 
+  /// Native progress ticker push (200 ms): updates the live clock/slider and
+  /// subtitle highlights without waiting for the heavier [getState] poll.
+  void _onNativePlaybackProgress(int positionMs, int durationMs) {
+    if (!mounted) return;
+    widget.state.positionNotifier.value = positionMs;
+    widget.state.updateCueForPosition(positionMs);
+    final effectiveDuration = durationMs > 0 ? durationMs : snapshot.durationMs;
+    if (effectiveDuration != snapshot.durationMs) {
+      setState(() {
+        snapshot = snapshot.copyWith(
+          positionMs: positionMs,
+          durationMs: effectiveDuration,
+        );
+      });
+    } else {
+      snapshot = snapshot.copyWith(positionMs: positionMs);
+    }
+  }
+
   /// 100 ms throttled playback position stream. It only writes a [ValueNotifier]
   /// so subtitle rows highlight without rebuilding the whole player subtree.
   Future<void> _pollPosition() async {
@@ -2340,6 +2480,16 @@ class _PlayerCardState extends State<PlayerCard> {
       // Cheap: the setter only notifies on an actual change and always refreshes the cue
       // notifier the transcript rows listen to, so 100 ms ticks never rebuild the card.
       widget.state.updateCueForPosition(next.positionMs);
+      if (next.durationMs > 0 && next.durationMs != snapshot.durationMs) {
+        setState(() {
+          snapshot = snapshot.copyWith(
+            positionMs: next.positionMs,
+            durationMs: next.durationMs,
+          );
+        });
+      } else if (next.positionMs != snapshot.positionMs) {
+        snapshot = snapshot.copyWith(positionMs: next.positionMs);
+      }
     } on Exception {
       // Transient player errors surface through _poll.
     }
@@ -2887,27 +3037,48 @@ class _PlayerCardState extends State<PlayerCard> {
                   onTogglePlay: togglePlayback,
                 ),
               ),
-            if (_subtitleRendererExternal && activeCue != null)
+            if (_subtitleRendererExternal)
               Positioned(
                 left: 14,
                 right: 14,
                 bottom:
                     constraints.maxHeight * widget.state.subtitleBottomPadding,
                 child: IgnorePointer(
-                  child: Text(
-                    activeCue.text,
-                    textAlign: TextAlign.center,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 20 * widget.state.subtitleScale,
-                      fontWeight: FontWeight.w700,
-                      shadows: const [
-                        Shadow(color: Colors.black, blurRadius: 6),
-                        Shadow(color: Colors.black, offset: Offset(1, 1)),
-                      ],
-                    ),
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: widget.state.positionNotifier,
+                    builder: (context, positionMs, _) {
+                      final cues = widget.state.activeCuesFor(positionMs);
+                      if (cues.isEmpty) return const SizedBox.shrink();
+                      return Column(
+                        key: const Key('subtitle-cue-stack'),
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final cue in cues)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                cue.text,
+                                textAlign: TextAlign.center,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 20 * widget.state.subtitleScale,
+                                  fontWeight: FontWeight.w700,
+                                  shadows: const [
+                                    Shadow(color: Colors.black, blurRadius: 6),
+                                    Shadow(
+                                      color: Colors.black,
+                                      offset: Offset(1, 1),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),
@@ -2955,32 +3126,43 @@ class _PlayerCardState extends State<PlayerCard> {
           ),
         if (!_controlsLocked) ...[
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Text(
-                formatTime(snapshot.positionMs),
-                style: const TextStyle(color: _muted),
-              ),
-              Expanded(
-                child: Slider(
-                  value: snapshot.durationMs <= 0
-                      ? 0
-                      : snapshot.positionMs
-                            .clamp(0, snapshot.durationMs)
-                            .toDouble(),
-                  max: snapshot.durationMs <= 0
-                      ? 1
-                      : snapshot.durationMs.toDouble(),
-                  onChanged: activeController == null
-                      ? null
-                      : (value) => activeController.seekTo(value.toInt()),
-                ),
-              ),
-              Text(
-                formatTime(snapshot.durationMs),
-                style: const TextStyle(color: _muted),
-              ),
-            ],
+          ValueListenableBuilder<int>(
+            valueListenable: widget.state.positionNotifier,
+            builder: (context, livePosition, _) {
+              final durationMs = snapshot.durationMs;
+              final positionMs = livePosition < 0 ? 0 : livePosition;
+              return Row(
+                children: [
+                  Text(
+                    formatTime(positionMs),
+                    key: const Key('player-position-label'),
+                    style: const TextStyle(
+                      color: _muted,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: durationMs <= 0
+                          ? 0
+                          : positionMs.clamp(0, durationMs).toDouble(),
+                      max: durationMs <= 0 ? 1 : durationMs.toDouble(),
+                      onChanged: activeController == null
+                          ? null
+                          : (value) => activeController.seekTo(value.toInt()),
+                    ),
+                  ),
+                  Text(
+                    formatTime(durationMs),
+                    key: const Key('player-duration-label'),
+                    style: const TextStyle(
+                      color: _muted,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
           Wrap(
             alignment: WrapAlignment.center,
@@ -3183,22 +3365,55 @@ class _PlayerCardState extends State<PlayerCard> {
     if (widget.fullscreen) {
       final Size screen = MediaQuery.sizeOf(context);      // Android floating window: no HUD chrome, video + compact active line.
       if (widget.state.pipMode) {
+        // Full-bleed PiP: the video surface fills the window edge to edge and a
+        // single compact subtitle line sits inside the lower frame edge.
         return ColoredBox(
           color: Colors.black,
-          child: Column(
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              Expanded(child: _videoSurfaceOnly()),
-              if (activeCue != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-                  child: Text(
-                    activeCue.text,
-                    textAlign: TextAlign.center,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
+              Positioned.fill(child: _videoSurfaceOnly()),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: IgnorePointer(
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: widget.state.positionNotifier,
+                    builder: (context, positionMs, _) {
+                      final cues = widget.state.activeCuesFor(positionMs);
+                      if (cues.isEmpty) return const SizedBox.shrink();
+                      return Container(
+                        key: const Key('pip-subtitle-overlay'),
+                        margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.62),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          cues.last.text,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            height: 1.2,
+                            shadows: [
+                              Shadow(color: Colors.black, blurRadius: 4),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
+              ),
             ],
           ),
         );
@@ -3222,23 +3437,41 @@ class _PlayerCardState extends State<PlayerCard> {
           child: ColoredBox(
             color: Colors.black,
             child: SafeArea(
-              child: Column(
-                children: [
-                  AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: _videoSurfaceOnly(),
-                  ),
-                  Expanded(
-                    child: Container(
-                      color: Colors.black,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      // Controls-only (the video lives in the top viewport): the
-                      // stack can exceed the leftover height on small phones, so
-                      // it scrolls instead of overflowing.
-                      child: SingleChildScrollView(child: playerAndControls),
-                    ),
-                  ),
-                ],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // 16:9 across the width, capped so controls + transcript
+                  // always keep room on short viewports (landscape phones,
+                  // split-screen) without overflowing the Column.
+                  final videoHeight = (constraints.maxWidth * 9 / 16).clamp(
+                    0.0,
+                    constraints.maxHeight * 0.42,
+                  );
+                  return Column(
+                    children: [
+                      SizedBox(
+                        height: videoHeight,
+                        width: double.infinity,
+                        child: _videoSurfaceOnly(),
+                      ),
+                      Container(
+                        color: Colors.black,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: playerAndControls,
+                      ),
+                      Expanded(
+                        child: PortraitTranscriptFeed(
+                          key: const Key('portrait-transcript-feed'),
+                          state: widget.state,
+                          onSeek: (positionMs) {
+                            activeController?.seekTo(positionMs);
+                            widget.state.positionNotifier.value = positionMs;
+                            widget.state.updateCueForPosition(positionMs);
+                          },
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -3306,6 +3539,473 @@ class _PlayerCardState extends State<PlayerCard> {
         sentence: cue.text,
         surface: widget.state.selectedToken?.surface ?? '',
         reading: widget.state.selectedToken?.reading ?? '',
+      ),
+    );
+  }
+}
+
+/// Kana -> Hepburn romaji, enough for a compact pronunciation hint in the
+/// portrait transcript (sokuon, long vowels and digraphs included).
+String kanaToRomaji(String kana) {
+  const String hiragana =
+      'きゃきゅきょしゃしゅしょちゃちゅちょにゃにゅにょひゃひゅひょ'
+      'みゃみゅみょりゃりゅりょぎゃぎゅぎょじゃじゅじょびゃびゅびょ'
+      'ぴゃぴゅぴょ';
+  const List<String> digraphRomaji = [
+    'kya', 'kyu', 'kyo', 'sha', 'shu', 'sho', 'cha', 'chu', 'cho',
+    'nya', 'nyu', 'nyo', 'hya', 'hyu', 'hyo', 'mya', 'myu', 'myo',
+    'rya', 'ryu', 'ryo', 'gya', 'gyu', 'gyo', 'ja', 'ju', 'jo',
+    'bya', 'byu', 'byo', 'pya', 'pyu', 'pyo',
+  ];
+  const Map<String, String> table = {
+    'あ': 'a', 'い': 'i', 'う': 'u', 'え': 'e', 'お': 'o',
+    'か': 'ka', 'き': 'ki', 'く': 'ku', 'け': 'ke', 'こ': 'ko',
+    'さ': 'sa', 'し': 'shi', 'す': 'su', 'せ': 'se', 'そ': 'so',
+    'た': 'ta', 'ち': 'chi', 'つ': 'tsu', 'て': 'te', 'と': 'to',
+    'な': 'na', 'に': 'ni', 'ぬ': 'nu', 'ね': 'ne', 'の': 'no',
+    'は': 'ha', 'ひ': 'hi', 'ふ': 'fu', 'へ': 'he', 'ほ': 'ho',
+    'ま': 'ma', 'み': 'mi', 'む': 'mu', 'め': 'me', 'も': 'mo',
+    'や': 'ya', 'ゆ': 'yu', 'よ': 'yo',
+    'ら': 'ra', 'り': 'ri', 'る': 'ru', 'れ': 're', 'ろ': 'ro',
+    'わ': 'wa', 'を': 'o', 'ん': 'n',
+    'が': 'ga', 'ぎ': 'gi', 'ぐ': 'gu', 'げ': 'ge', 'ご': 'go',
+    'ざ': 'za', 'じ': 'ji', 'ず': 'zu', 'ぜ': 'ze', 'ぞ': 'zo',
+    'だ': 'da', 'ぢ': 'ji', 'づ': 'zu', 'で': 'de', 'ど': 'do',
+    'ば': 'ba', 'び': 'bi', 'ぶ': 'bu', 'べ': 'be', 'ぼ': 'bo',
+    'ぱ': 'pa', 'ぴ': 'pi', 'ぷ': 'pu', 'ぺ': 'pe', 'ぽ': 'po',
+    'ぁ': 'a', 'ぃ': 'i', 'ぅ': 'u', 'ぇ': 'e', 'ぉ': 'o',
+    'ゃ': 'ya', 'ゅ': 'yu', 'ょ': 'yo', 'ー': '',
+  };
+  String katakanaToHiragana(String value) {
+    final buffer = StringBuffer();
+    for (final rune in value.runes) {
+      if (rune >= 0x30A1 && rune <= 0x30F6) {
+        buffer.writeCharCode(rune - 0x60);
+      } else {
+        buffer.writeCharCode(rune);
+      }
+    }
+    return buffer.toString();
+  }
+
+  final String normalized = katakanaToHiragana(kana);
+  final buffer = StringBuffer();
+  var index = 0;
+  var doubleNext = false;
+  while (index < normalized.length) {
+    final String pair = index + 1 < normalized.length
+        ? normalized.substring(index, index + 2)
+        : '';
+    final int pairIndex = pair.isEmpty ? -1 : hiragana.indexOf(pair);
+    String piece = '';
+    var consumed = 1;
+    if (pairIndex >= 0 && pairIndex.isEven) {
+      piece = digraphRomaji[pairIndex ~/ 2];
+      consumed = 2;
+    } else {
+      final String char = normalized[index];
+      if (char == 'っ') {
+        doubleNext = true;
+        index++;
+        continue;
+      }
+      piece = table[char] ?? char;
+    }
+    if (doubleNext && piece.isNotEmpty) {
+      final String first = piece[0];
+      if ('aiueoyn'.contains(first)) {
+        buffer.write("n'");
+      } else {
+        buffer.write(first);
+      }
+      doubleNext = false;
+    }
+    buffer.write(piece);
+    index += consumed;
+  }
+  return buffer.toString();
+}
+
+enum TranscriptReadingMode { furigana, kana, romaji }
+
+/// Synchronized, auto-scrolling transcript under the portrait video viewport.
+/// Rows are built lazily by `ListView.builder` so 2 000+ cue files stay smooth.
+class PortraitTranscriptFeed extends StatefulWidget {
+  const PortraitTranscriptFeed({
+    super.key,
+    required this.state,
+    required this.onSeek,
+  });
+
+  final AppState state;
+  final ValueChanged<int> onSeek;
+
+  @override
+  State<PortraitTranscriptFeed> createState() => _PortraitTranscriptFeedState();
+}
+
+class _PortraitTranscriptFeedState extends State<PortraitTranscriptFeed> {
+  final ScrollController _scrollController = ScrollController();
+  final Map<int, GlobalKey> _rowKeys = <int, GlobalKey>{};
+  TranscriptReadingMode _readingMode = TranscriptReadingMode.furigana;
+  int _lastActiveIndex = -2;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastActiveIndex = widget.state.activeCueNotifier.value;
+    widget.state.activeCueNotifier.addListener(_onActiveCueChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.state.activeCueNotifier.removeListener(_onActiveCueChanged);
+    _scrollController.dispose();
+    _rowKeys.clear();
+    super.dispose();
+  }
+
+  void _onActiveCueChanged() {
+    final active = widget.state.activeCueNotifier.value;
+    if (active == _lastActiveIndex) return;
+    _lastActiveIndex = active;
+    if (active < 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCue(active));
+  }
+
+  void _scrollToCue(int index, {bool retry = true}) {
+    if (!mounted || !_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    if (!position.hasViewportDimension) return;
+    final context = _rowKeys[index]?.currentContext;
+    if (context != null) {
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.3,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOut,
+      );
+      return;
+    }
+    if (!retry) return;
+    final target = (index * 96.0).clamp(0.0, position.maxScrollExtent);
+    _scrollController.jumpTo(target);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _scrollToCue(index, retry: false);
+    });
+  }
+
+  GlobalKey _keyFor(int index) =>
+      _rowKeys.putIfAbsent(index, () => GlobalKey(debugLabel: 'cue-$index'));
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    if (state.cues.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Belum ada subtitle. Muat file .srt/.ass atau cari online.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: _muted),
+          ),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Transcript · ${state.cues.length} baris',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: _muted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                key: const Key('transcript-reading-mode'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 36),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () {
+                  setState(() {
+                    _readingMode =
+                        TranscriptReadingMode
+                            .values[(TranscriptReadingMode.values.indexOf(_readingMode) + 1) %
+                                TranscriptReadingMode.values.length];
+                  });
+                },
+                icon: const Icon(Icons.translate, size: 16),
+                label: Text(switch (_readingMode) {
+                  TranscriptReadingMode.furigana => 'Furigana',
+                  TranscriptReadingMode.kana => 'Kana',
+                  TranscriptReadingMode.romaji => 'Romaji',
+                }),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            key: const Key('portrait-transcript-list'),
+            controller: _scrollController,
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+            itemCount: state.cues.length,
+            itemBuilder: (context, index) {
+              final cue = state.cues[index];
+              return _TranscriptRow(
+                key: _keyFor(index),
+                state: state,
+                cue: cue,
+                index: index,
+                readingMode: _readingMode,
+                onSeek: () => widget.onSeek(cue.startMs),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TranscriptRow extends StatelessWidget {
+  const _TranscriptRow({
+    super.key,
+    required this.state,
+    required this.cue,
+    required this.index,
+    required this.readingMode,
+    required this.onSeek,
+  });
+
+  final AppState state;
+  final SubtitleCue cue;
+  final int index;
+  final TranscriptReadingMode readingMode;
+  final VoidCallback onSeek;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: state.activeCueNotifier,
+      builder: (context, activeIndex, _) {
+        final isActive = activeIndex == index;
+        final translation = state.translationForCue(index);
+        return AnimatedContainer(
+          key: Key('transcript-row-$index'),
+          duration: const Duration(milliseconds: 160),
+          margin: const EdgeInsets.symmetric(vertical: 3),
+          decoration: BoxDecoration(
+            color: isActive ? _inkRaised : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isActive ? _mint.withValues(alpha: 0.55) : Colors.transparent,
+            ),
+          ),
+          padding: const EdgeInsets.fromLTRB(8, 8, 10, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              InkWell(
+                key: Key('transcript-time-$index'),
+                onTap: onSeek,
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: isActive
+                        ? _mint.withValues(alpha: 0.18)
+                        : Colors.white.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    formatTime(cue.startMs),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isActive ? _mint : _muted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _TranscriptTokenLine(
+                      state: state,
+                      cue: cue,
+                      readingMode: readingMode,
+                    ),
+                    if (translation != null && translation.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        translation,
+                        key: Key('transcript-translation-$index'),
+                        style: const TextStyle(
+                          color: _muted,
+                          fontSize: 13,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _TranscriptTokenLine extends StatefulWidget {
+  const _TranscriptTokenLine({
+    required this.state,
+    required this.cue,
+    required this.readingMode,
+  });
+
+  final AppState state;
+  final SubtitleCue cue;
+  final TranscriptReadingMode readingMode;
+
+  @override
+  State<_TranscriptTokenLine> createState() => _TranscriptTokenLineState();
+}
+
+class _TranscriptTokenLineState extends State<_TranscriptTokenLine> {
+  late Future<List<WordToken>> tokens = widget.state.tokenize(widget.cue.text);
+
+  @override
+  void didUpdateWidget(_TranscriptTokenLine oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cue.text != widget.cue.text ||
+        oldWidget.state.language != widget.state.language) {
+      tokens = widget.state.tokenize(widget.cue.text);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<WordToken>>(
+      future: tokens,
+      builder: (context, snapshot) {
+        final items = snapshot.data;
+        if (items == null || items.isEmpty) {
+          return Text(
+            widget.cue.text,
+            style: const TextStyle(fontSize: 17, height: 1.4),
+          );
+        }
+        if (widget.readingMode == TranscriptReadingMode.furigana) {
+          return TokenizedCueText(
+            tokens: items
+                .map((token) => token.toCueToken())
+                .toList(growable: false),
+            size: 17 * widget.state.readerFontScale,
+            rubyScale: widget.state.rubyScale,
+            showFurigana: widget.state.furiganaVisible,
+            selectedIndex: widget.state.selectedToken?.startOffset,
+            onTap: (token) => _lookup(token, items),
+          );
+        }
+        return Wrap(
+          spacing: 2,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.end,
+          children: [
+            for (final token in items)
+              _PlainToken(
+                token: token,
+                mode: widget.readingMode,
+                selected: widget.state.selectedToken?.startOffset ==
+                    token.startOffset,
+                onTap: () => _lookup(token.toCueToken(), items),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _lookup(CueToken token, List<WordToken> items) async {
+    final match = items.firstWhere(
+      (item) => item.startOffset == token.startOffset,
+      orElse: () => items.first,
+    );
+    await widget.state.lookup(match);
+  }
+}
+
+class _PlainToken extends StatelessWidget {
+  const _PlainToken({
+    required this.token,
+    required this.mode,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final WordToken token;
+  final TranscriptReadingMode mode;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final reading = token.reading.isEmpty ? '' : token.reading;
+    final hint = switch (mode) {
+      TranscriptReadingMode.kana => reading,
+      TranscriptReadingMode.romaji => kanaToRomaji(reading),
+      TranscriptReadingMode.furigana => reading,
+    };
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+        decoration: selected
+            ? BoxDecoration(
+                color: _mint.withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(4),
+              )
+            : null,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (hint.isNotEmpty)
+              Text(
+                hint,
+                style: const TextStyle(
+                  fontSize: 10,
+                  height: 1.1,
+                  color: _muted,
+                ),
+              ),
+            Text(
+              token.surface,
+              style: const TextStyle(fontSize: 17, height: 1.25),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -4511,6 +5211,144 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
 /// "Tes Respons" requests, and a save confirmation popup with the priority
 /// summary. The pre-Phase-6 single-slot config migrates into profile #1
 /// natively, so this list is never empty.
+/// Online subtitle source configuration: Jimaku API key (BYOK) and the
+/// Kitsunekko base URL / mirror.
+class SubtitleSourcesCard extends StatefulWidget {
+  const SubtitleSourcesCard({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  State<SubtitleSourcesCard> createState() => _SubtitleSourcesCardState();
+}
+
+class _SubtitleSourcesCardState extends State<SubtitleSourcesCard> {
+  final TextEditingController _jimakuKey = TextEditingController();
+  final TextEditingController _kitsunekkoUrl = TextEditingController(
+    text: AppState.defaultKitsunekkoBaseUrl,
+  );
+  bool _jimakuKeySet = false;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    await widget.state.loadSubtitleSourceSettings();
+    if (!mounted) return;
+    setState(() {
+      _jimakuKeySet = widget.state.jimakuApiKeySet;
+      _kitsunekkoUrl.text = widget.state.kitsunekkoBaseUrl;
+    });
+  }
+
+  @override
+  void dispose() {
+    _jimakuKey.dispose();
+    _kitsunekkoUrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final key = _jimakuKey.text.trim();
+    final ok = await widget.state.saveSubtitleSourceSettings(
+      jimakuApiKey: key,
+      kitsunekkoBaseUrl: _kitsunekkoUrl.text.trim(),
+    );
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _jimakuKeySet = widget.state.jimakuApiKeySet;
+      _jimakuKey.clear();
+      _kitsunekkoUrl.text = widget.state.kitsunekkoBaseUrl;
+    });
+    if (ok) {
+      await showDialog<void>(
+        context: context,
+        builder: (BuildContext dialogContext) => AlertDialog(
+          key: const Key('subtitle-sources-save-confirm'),
+          title: const Text('Pengaturan subtitle online berhasil disimpan'),
+          content: const Text(
+            'Pencarian online akan memakai konfigurasi ini pada pencarian berikutnya.',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = HiyoriTokens.of(context);
+    return SectionCard(
+      title: 'Sumber Subtitle Online (Jimaku & Kitsunekko)',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            key: const Key('jimaku-api-key-field'),
+            controller: _jimakuKey,
+            obscureText: true,
+            enableSuggestions: false,
+            autocorrect: false,
+            decoration: InputDecoration(
+              labelText: 'Jimaku API Key',
+              hintText: _jimakuKeySet
+                  ? 'Tersimpan — isi untuk mengganti'
+                  : 'Tempel API key dari jimaku.cc',
+              helperText: _jimakuKeySet
+                  ? 'API key tersimpan. Kosongkan untuk mempertahankan key lama.'
+                  : 'Dapatkan API key gratis di jimaku.cc (Settings → API Key).',
+              helperMaxLines: 2,
+            ),
+          ),
+          const SizedBox(height: HiyoriSpace.md),
+          TextField(
+            key: const Key('kitsunekko-url-field'),
+            controller: _kitsunekkoUrl,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            decoration: const InputDecoration(
+              labelText: 'Kitsunekko Base URL / Mirror',
+              helperText:
+                  'Default: ${AppState.defaultKitsunekkoBaseUrl}',
+              helperMaxLines: 2,
+            ),
+          ),
+          const SizedBox(height: HiyoriSpace.md),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Jika Jimaku API key kosong, pencarian tetap berjalan dan memakai Kitsunekko saja.',
+                  style: palette.text.labelMedium,
+                ),
+              ),
+              const SizedBox(width: HiyoriSpace.sm),
+              FilledButton.icon(
+                key: const Key('subtitle-sources-save'),
+                onPressed: _saving ? null : _save,
+                icon: const Icon(Icons.save_outlined, size: 18),
+                label: Text(_saving ? 'Menyimpan…' : 'Simpan'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class AiSettingsCard extends StatefulWidget {
   const AiSettingsCard({super.key, required this.state});
 
@@ -5189,6 +6027,8 @@ class SettingsPage extends StatelessWidget {
         )),
         const SizedBox(height: 12),
         card(LanguageSelector(state: state)),
+        const SizedBox(height: 12),
+        card(SubtitleSourcesCard(state: state)),
         const SizedBox(height: 12),
         AiSettingsCard(state: state),
       ],

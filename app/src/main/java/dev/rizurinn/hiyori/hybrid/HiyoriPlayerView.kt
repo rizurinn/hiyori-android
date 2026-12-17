@@ -5,6 +5,8 @@ import android.content.ContextWrapper
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.View
 import androidx.media3.common.C
@@ -63,7 +65,8 @@ private class HiyoriPlayerView(
         // PlayerView's default surface is SURFACE_TYPE_SURFACE_VIEW; it is private API to set it
         // from code, so the decoder keeps writing straight to a Surface instead of compositing
         // through the view hierarchy the way a TextureView would.
-        subtitleView?.visibility = View.VISIBLE
+        // Hiyori renders subtitles in Flutter so embedded MKV softsubs never double-render.
+        subtitleView?.visibility = View.GONE
         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         keepScreenOn = true
@@ -78,6 +81,13 @@ private class HiyoriPlayerView(
     private var subtitleBottomPadding = DEFAULT_SUBTITLE_BOTTOM_PADDING
     private var playbackSpeed = 1f
     private val resumeGate = PlaybackResumeGate()
+    private val progressHandler = Handler(Looper.getMainLooper())
+    private val progressTicker = object : Runnable {
+        override fun run() {
+            emitProgress()
+            progressHandler.postDelayed(this, PROGRESS_INTERVAL_MS)
+        }
+    }
 
     // Position memory shared by every player view instance of this process: the
     // whole point is to hand state from a dying instance to its replacement.
@@ -109,9 +119,21 @@ private class HiyoriPlayerView(
 
                 // Flutter's HUD mirrors ExoPlayer instead of guessing: every play/pause, buffering
                 // or ended transition is pushed so the button never shows a stale icon.
-                override fun onIsPlayingChanged(isPlaying: Boolean) = emitPlaybackState()
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    emitPlaybackState()
+                    emitProgress()
+                }
 
-                override fun onPlaybackStateChanged(playbackState: Int) = emitPlaybackState()
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    emitPlaybackState()
+                    emitProgress()
+                }
+
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int,
+                ) = emitProgress()
 
                 override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) =
                     emitPlaybackState()
@@ -144,6 +166,23 @@ private class HiyoriPlayerView(
             setMedia(uri, saved?.positionMs ?: 0L)
             saved?.let { player.playWhenReady = it.playWhenReady }
         }
+        progressHandler.post(progressTicker)
+    }
+
+    private fun emitProgress() {
+        emitPlayerEvent(
+            "playbackProgress",
+            mapOf(
+                "positionMs" to player.currentPosition.coerceAtLeast(0L),
+                "durationMs" to if (player.duration == C.TIME_UNSET || player.duration < 0L) {
+                    0L
+                } else {
+                    player.duration
+                },
+                "isPlaying" to player.isPlaying,
+                "playbackState" to player.playbackState,
+            ),
+        )
     }
 
     private fun emitPlaybackState() {
@@ -360,25 +399,10 @@ private class HiyoriPlayerView(
         return null
     }
 
-    private fun updateSubtitleViewVisibility(enabled: Boolean = true) {
-        val selected = selectedTextTrack
-        val selectedIsExternal = selected?.let { key ->
-            val group = player.currentTracks.groups.getOrNull(key.groupIndex)
-            if (group == null || key.trackIndex !in 0 until group.length) {
-                false
-            } else {
-                val format = group.getTrackFormat(key.trackIndex)
-                format.id == EXTERNAL_SUBTITLE_ID || externalSubtitle?.let { source ->
-                    format.label == (source.label ?: "External subtitle") &&
-                        format.sampleMimeType == source.mimeType
-                } == true
-            }
-        } ?: false
-        playerView.subtitleView?.visibility = if (enabled && selected != null && !selectedIsExternal) {
-            View.VISIBLE
-        } else {
-            View.GONE
-        }
+    private fun updateSubtitleViewVisibility(@Suppress("UNUSED_PARAMETER") enabled: Boolean = true) {
+        // Flutter owns all subtitle rendering (interactive tokens, furigana, stacked
+        // concurrent ASS cues), so Media3's built-in view is always hidden.
+        playerView.subtitleView?.visibility = View.GONE
     }
 
     private fun applySubtitleStyle() {
@@ -443,6 +467,7 @@ private class HiyoriPlayerView(
             currentUri?.let { statePreserver.remember(it, player.currentPosition, player.playWhenReady) }
         }
         channel.setMethodCallHandler(null)
+        progressHandler.removeCallbacks(progressTicker)
         hostLifecycle()?.removeObserver(lifecycleObserver)
         playerView.keepScreenOn = false
         playerView.player = null
@@ -472,6 +497,7 @@ private class HiyoriPlayerView(
         const val EXTERNAL_SUBTITLE_ID = "hiyori-external-subtitle"
         const val DEFAULT_SUBTITLE_SCALE = 1f
         const val DEFAULT_SUBTITLE_BOTTOM_PADDING = 0.08f
+        const val PROGRESS_INTERVAL_MS = 200L
 
         /** One resume-point store for the whole process, across view recreations. */
         val SHARED_STATE_PRESERVER = PlayerStatePreserver()

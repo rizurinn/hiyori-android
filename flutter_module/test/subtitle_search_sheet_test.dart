@@ -44,6 +44,7 @@ void main() {
     ValueChanged<String>? onSearch,
     ValueChanged<SubtitleHit>? onDownload,
     ValueChanged<SubtitleHit>? onLoadFiles,
+    bool jimakuKeyMissing = false,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -58,10 +59,35 @@ void main() {
           onSearch: onSearch ?? (_) {},
           onDownload: onDownload ?? (_) {},
           onLoadFiles: onLoadFiles,
+          jimakuKeyMissing: jimakuKeyMissing,
         ),
       ),
     );
   }
+
+  testWidgets('blank Jimaku key shows a non-blocking hint banner', (
+    tester,
+  ) async {
+    await pumpPanel(
+      tester,
+      SubtitleSearchPhase.results,
+      results: <SubtitleHit>[_hit(source: 'kitsunekko')],
+      jimakuKeyMissing: true,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('subtitle-jimaku-hint')), findsOneWidget);
+    expect(find.textContaining('Jimaku API key belum diatur'), findsOneWidget);
+    // Kitsunekko results still render below the hint.
+    expect(find.text('kitsunekko'), findsOneWidget);
+  });
+
+  testWidgets('no hint banner when a Jimaku key is configured', (tester) async {
+    await pumpPanel(tester, SubtitleSearchPhase.idle);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('subtitle-jimaku-hint')), findsNothing);
+  });
 
   testWidgets('idle phase explains what the search does', (tester) async {
     await pumpPanel(tester, SubtitleSearchPhase.idle);
