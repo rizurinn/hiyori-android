@@ -430,6 +430,10 @@ private class HiyoriPlayerView(
         "speed" to player.playbackParameters.speed,
         "volume" to player.volume,
         "resizeMode" to resizeModeName(),
+        // Decoded frame size: the Flutter box uses it for `auto` aspect and the
+        // activity needs it for the PiP Rational.
+        "videoWidth" to player.videoSize.width,
+        "videoHeight" to player.videoSize.height,
         "subtitleMode" to subtitleModeName(),
         "textTracks" to textTracksPayload(),
     )

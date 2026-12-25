@@ -103,27 +103,31 @@ void main() {
       expect(cinema.brightness, Brightness.dark);
     });
 
-    test('the study palette keeps miteiru values', () {
-      expect(study.canvas, const Color(0xFFEFF6FF)); // bg-blue-50
-      expect(study.surfaceHeader, const Color(0xFFFEF9C3)); // yellow-100
-      expect(study.border, const Color(0xFFBFDBFE)); // border-blue-200
-      expect(study.shadowHard, const Color(0xFFBFDBFE)); // shadow-[0_2px_0_0_…]
-      expect(study.accent, const Color(0xFF2563EB)); // bg-blue-600
-      expect(study.furigana, const Color(0xFF1D4ED8)); // text-blue-700
+    test('the light palette stays neutral with a single accent', () {
+      expect(study.canvas, const Color(0xFFFAF9F7)); // warm paper
+      expect(study.surfaceHeader, const Color(0xFFFCFBF9)); // hair off surface
+      expect(study.border, const Color(0xFFE6E3DD)); // hairline, not a tint
+      expect(study.accent, const Color(0xFF1F5C4A)); // deep green
+      expect(study.furigana, const Color(0xFF34614F)); // accent, softened
+      // The chrome must not be blue any more: that tint is what made the app
+      // read as a template.
+      expect(study.canvas.b, lessThan(study.canvas.r));
+      expect(study.textPrimary.b, lessThanOrEqualTo(study.textPrimary.r));
     });
 
     test('the cinema palette keeps the player shell values', () {
-      expect(cinema.surface, const Color(0xFF10131A)); // _ink
-      expect(cinema.surfaceOverlay, const Color(0xFF181D27)); // _inkRaised
-      expect(cinema.accent, const Color(0xFFB89AF7)); // _plum
+      expect(cinema.surface, const Color(0xFF1A1A1A));
+      expect(cinema.surfaceOverlay, const Color(0xFF202020));
+      expect(cinema.accent, const Color(0xFF7FBFA4)); // mint
     });
 
-    test('card shadows are hard offsets with no blur', () {
+    test('cards are flat; only floating sheets carry elevation', () {
       for (final HiyoriPalette palette in <HiyoriPalette>[study, cinema]) {
-        final BoxShadow shadow = palette.cardShadow.single;
-        expect(shadow.blurRadius, 0);
-        expect(shadow.offset, const Offset(0, 2));
-        expect(shadow.color, palette.shadowHard);
+        expect(palette.cardShadow, isEmpty);
+        expect(palette.shellShadow, isEmpty);
+        final BoxShadow sheet = palette.overlayShadow.single;
+        expect(sheet.blurRadius, greaterThan(0));
+        expect(sheet.offset.dy, greaterThan(0));
       }
     });
   });
@@ -147,8 +151,12 @@ void main() {
     });
 
     test('radii and motion stay inside the budget', () {
-      expect(HiyoriRadius.tag, lessThan(HiyoriRadius.card));
+      expect(HiyoriRadius.tag, lessThan(HiyoriRadius.button));
+      expect(HiyoriRadius.button, lessThan(HiyoriRadius.card));
       expect(HiyoriRadius.card, lessThan(HiyoriRadius.sheet));
+      // A phone-friendly ceiling: anything above 20 px starts to read as a
+      // bubble instead of a panel.
+      expect(HiyoriRadius.sheet, lessThanOrEqualTo(20));
       expect(HiyoriRadius.pill, greaterThanOrEqualTo(999));
 
       for (final Duration duration in <Duration>[

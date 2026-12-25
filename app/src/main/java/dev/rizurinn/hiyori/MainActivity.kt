@@ -132,7 +132,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == Intent.ACTION_VIEW) intent.data?.let { nativeBridge?.receiveExternalVideo(it) }
+        if (intent.action == Intent.ACTION_VIEW) intent.data?.let { nativeBridge?.receiveExternalVideo(it, intent.flags) }
     }
 
     private companion object {

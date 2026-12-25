@@ -109,8 +109,13 @@ void main() {
       300,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('中文 · Mandarin'));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    // The lazy list can settle with the row just under the bottom navigation
+    // bar; ensureVisible brings it fully into the viewport before tapping.
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, '中文 · Mandarin'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, '中文 · Mandarin'));
+    await tester.pumpAndSettle();
 
     final chip = tester.widget<ChoiceChip>(
       find.widgetWithText(ChoiceChip, '中文 · Mandarin'),
@@ -145,6 +150,15 @@ void main() {
     await tester.pumpWidget(const HiyoriApp());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+
+    // Settings is a lazy ListView, so the style card (below the fold) only
+    // exists once it has been scrolled into view.
+    await tester.scrollUntilVisible(
+      find.text('Tampilan subtitle'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('Tampilan subtitle'), findsOneWidget);

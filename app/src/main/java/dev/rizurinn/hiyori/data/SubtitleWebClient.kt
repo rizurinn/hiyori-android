@@ -68,6 +68,7 @@ class SubtitleWebClient(
     private val ioExecutor: Executor = DEFAULT_EXECUTOR,
     private val dnsFallback: SubtitleDnsFallback = SubtitleDnsFallback(),
 ) {
+    private val http = HiyoriHttp(connectTimeoutMs, readTimeoutMs, USER_AGENT)
     /** Searches Jimaku (top entries flattened to files) and Kitsunekko (titles). */
     fun search(query: String): List<SubtitleHit> {
         val trimmed = query.trim()
@@ -114,24 +115,29 @@ class SubtitleWebClient(
 
     /** Titles under the Japanese directory whose name matches [query]. */
     fun searchKitsunekko(query: String): List<SubtitleHit> = guarded("kitsunekko") {
-        val html = get(url = kitsunekkoListingUrl())
-        val normalized = query.lowercase().filterNot { it.isWhitespace() }
-        KITSUNEKKO_LINK.findAll(html)
-            .mapNotNull { match ->
-                val href = match.groupValues[1]
-                val name = linkName(href, match.groupValues[2])
-                val matches = name.lowercase().filterNot { it.isWhitespace() }.contains(normalized)
-                if (!matches || name.isBlank()) return@mapNotNull null
+        val listingUrl = kitsunekkoListingUrl()
+        val html = get(url = listingUrl)
+        val normalized = normalizeForSearch(query)
+        htmlLinks(html)
+            .mapNotNull { (href, rawText) ->
+                if (href.isBlank() || isSortLink(href)) return@mapNotNull null
+                val name = linkName(href, plainText(rawText))
+                if (name.isBlank()) return@mapNotNull null
+                if (!normalizeForSearch(name).contains(normalized)) return@mapNotNull null
+                val url = resolveUrl(listingUrl, href)
+                // The listing links to itself and to its own sort views; neither
+                // is a title directory.
+                if (url == listingUrl) return@mapNotNull null
                 SubtitleHit(
                     source = "kitsunekko",
                     entryName = name,
                     fileName = name,
-                    url = resolveUrl(kitsunekkoListingUrl(), href),
+                    url = url,
                     isArchive = false,
                     language = "ja",
                 )
             }
-            .toList()
+            .distinctBy { it.url }
             .sortedBy { it.entryName.lowercase() }
             .take(MAX_KITSUNEKKO_HITS)
     }
@@ -139,11 +145,11 @@ class SubtitleWebClient(
     /** Files of one Kitsunekko title directory, filtered to subtitle formats. */
     fun kitsunekkoFiles(hit: SubtitleHit): List<SubtitleHit> = guarded("kitsunekko") {
         val html = get(url = hit.url)
-        KITSUNEKKO_LINK.findAll(html)
-            .mapNotNull { match ->
-                val href = match.groupValues[1]
-                val name = linkName(href, match.groupValues[2])
-                if (!SUBTITLE_NAME.containsMatchIn(name)) return@mapNotNull null
+        htmlLinks(html)
+            .mapNotNull { (href, rawText) ->
+                if (href.isBlank() || isSortLink(href) || isDirLink(href)) return@mapNotNull null
+                val name = plainText(rawText).ifBlank { href.substringAfterLast('/').trim() }
+                if (!SUBTITLE_OR_ARCHIVE_NAME.containsMatchIn(name)) return@mapNotNull null
                 SubtitleHit(
                     source = "kitsunekko",
                     entryName = hit.entryName,
@@ -153,6 +159,7 @@ class SubtitleWebClient(
                     language = "ja",
                 )
             }
+            .distinctBy { it.url }
             .toList()
     }
 
@@ -270,7 +277,7 @@ class SubtitleWebClient(
         val connection = open(url, authHeader)
         try {
             return when (connection.responseCode) {
-                in 200..299 -> connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                in 200..299 -> http.readText(connection)
                 401, 403 -> throw SubtitleWebException(CODE_AUTH, "Butuh API key Jimaku yang valid (atur di Pengaturan).")
                 429 -> throw SubtitleWebException(CODE_HTTP, "Penyedia subtitle membatasi laju permintaan; coba lagi nanti.")
                 else -> throw SubtitleWebException(CODE_HTTP, "Pencarian gagal: HTTP ${connection.responseCode}.")
@@ -299,15 +306,11 @@ class SubtitleWebClient(
     }
 
     private fun open(url: String, authHeader: String?): HttpURLConnection {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = connectTimeoutMs
-            readTimeout = readTimeoutMs
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "*/*")
-            authHeader?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Authorization", it) }
+        val headers = buildMap {
+            put("Accept", "*/*")
+            authHeader?.takeIf { it.isNotBlank() }?.let { put("Authorization", it) }
         }
-        return connection
+        return http.open(url, headers = headers)
     }
 
     private inline fun <T> guarded(source: String, block: () -> T): T = try {
@@ -346,12 +349,44 @@ class SubtitleWebClient(
         url
     }
 
-    /** Readable name of a directory link: anchor text first, else the decoded href slug. */
+    /** Readable name of a directory link: anchor text first, else the decoded dir slug. */
     private fun linkName(href: String, anchorText: String): String {
-        if (anchorText.isNotBlank()) return anchorText.trim()
+        val anchor = anchorText.trim()
+        if (anchor.isNotEmpty()) return anchor
+        dirParamName(href)?.let { return it }
         return runCatching {
             java.net.URLDecoder.decode(href.trimEnd('/').substringAfterLast('/'), Charsets.UTF_8.name())
-        }.getOrDefault(href.trimEnd('/').substringAfterLast('/'))
+        }.getOrDefault(href.trimEnd('/').substringAfterLast('/')).trim()
+    }
+
+    /** Last path segment of the `dir=` query parameter, e.g. `Spy x Family Part 2`. */
+    private fun dirParamName(href: String): String? {
+        val raw = href.substringAfter("dir=", "").substringBefore('&')
+        if (raw.isBlank()) return null
+        val decoded = runCatching { java.net.URLDecoder.decode(raw, Charsets.UTF_8.name()) }.getOrDefault(raw)
+        val trimmed = decoded.trim().trim('/')
+        if (trimmed.isEmpty()) return null
+        return trimmed.substringAfterLast('/').trim().takeIf { it.isNotBlank() }
+    }
+
+    private fun isSortLink(href: String): Boolean = href.contains("sort=", ignoreCase = true)
+
+    private fun isDirLink(href: String): Boolean = href.contains("dirlist.php", ignoreCase = true)
+
+    private fun normalizeForSearch(value: String): String =
+        value.lowercase().filterNot { it.isWhitespace() }
+
+    /** Anchors with nested markup (`<strong>Spy x Family</strong>`) and entities decoded. */
+    private fun htmlLinks(html: String): List<Pair<String, String>> =
+        HTML_LINK.findAll(html).map { match ->
+            val href = match.groupValues[1].ifBlank { match.groupValues[2] }
+            href to match.groupValues[3]
+        }.toList()
+
+    private fun plainText(raw: String): String {
+        var text = TAG.replace(raw, " ")
+        for ((entity, replacement) in ENTITIES) text = text.replace(entity, replacement)
+        return text.replace(WHITESPACE_RUN, " ").trim()
     }
 
     companion object {
@@ -373,7 +408,33 @@ class SubtitleWebClient(
         const val DEFAULT_KITSU_NEKKO_URL = "https://kitsunekko.net/dirlist.php?dir=subtitles%2Fjapanese%2F"
         private const val KITSUNEKKO_DIR = "subtitles/japanese/"
         private val SUBTITLE_NAME = Regex("""\.(ass|srt|vtt)$""", RegexOption.IGNORE_CASE)
-        private val KITSUNEKKO_LINK = Regex("""<a\s+href="([^"]+)"[^>]*>([^<]*)</a>""", RegexOption.IGNORE_CASE)
+        /** Kitsunekko title pages also offer `.zip` packs, surfaced with `isArchive`. */
+        private val SUBTITLE_OR_ARCHIVE_NAME = Regex("""\.(ass|srt|vtt|zip)$""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Anchors on kitsunekko's dirlist pages. The label is usually wrapped in
+         * `<strong>`, so a `[^<]*` body silently dropped every title (2 matches
+         * out of 2611 links on the live page). DOT_MATCHES_ALL keeps multi-line
+         * anchors, single-quoted hrefs are the sort/nav links.
+         */
+        private val HTML_LINK = Regex(
+            """<a\s+[^>]*?href\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>(.*?)</a>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+        )
+        private val TAG = Regex("""<[^>]*>""")
+        private val WHITESPACE_RUN = Regex("""\s+""")
+
+        /** `&amp;` last: decoding it first would turn `&amp;lt;` into a fake tag. */
+        private val ENTITIES = listOf(
+            "&nbsp;" to " ",
+            "&lt;" to "<",
+            "&gt;" to ">",
+            "&quot;" to "\"",
+            "&#39;" to "'",
+            "&#039;" to "'",
+            "&#x27;" to "'",
+            "&amp;" to "&",
+        )
 
         /** Shared pool behind parallel provider queries; daemon threads never block exit. */
         val DEFAULT_EXECUTOR: Executor = Executors.newFixedThreadPool(2) { runnable ->
@@ -396,9 +457,64 @@ class SubtitleWebClient(
 
         /** Joins a possibly-relative href with the page URL it was found on. */
         fun resolveUrl(pageUrl: String, href: String): String = try {
-            URL(URL(pageUrl), href).toString()
+            val trimmed = href.trim()
+            val encoded = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                trimmed
+            } else {
+                encodeRelative(trimmed)
+            }
+            URL(URL(pageUrl), encoded).toString()
         } catch (error: Exception) {
             href
         }
+
+        /**
+         * kitsunekko serves relative file hrefs with literal spaces and brackets
+         * (`subtitles/japanese/Spy x Family Part 2 /A [jpn].srt`); HttpURLConnection
+         * sends those raw and the server answers 400. Encode the path per segment
+         * and leave the query (`dir=...` is already percent-encoded) alone.
+         */
+        private fun encodeRelative(href: String): String {
+            val queryIndex = href.indexOf('?')
+            val path = if (queryIndex >= 0) href.substring(0, queryIndex) else href
+            val query = if (queryIndex >= 0) href.substring(queryIndex) else ""
+            return path.split('/').joinToString("/") { encodeSegment(it) } + query
+        }
+
+        private fun encodeSegment(segment: String): String {
+            if (segment.isEmpty()) return segment
+            val out = StringBuilder(segment.length + 8)
+            var index = 0
+            while (index < segment.length) {
+                val ch = segment[index]
+                if (ch == '%' && index + 2 < segment.length &&
+                    segment[index + 1].isHexDigit() && segment[index + 2].isHexDigit()
+                ) {
+                    out.append(segment, index, index + 3)
+                    index += 3
+                    continue
+                }
+                if (ch == ' ') {
+                    out.append("%20")
+                    index++
+                    continue
+                }
+                if (ch.code < 0x80) {
+                    if (ch.isLetterOrDigit() || ch in "-._~") out.append(ch) else out.append(percent(ch.code))
+                    index++
+                    continue
+                }
+                val codePoint = segment.codePointAt(index)
+                val chunk = String(Character.toChars(codePoint))
+                for (byte in chunk.toByteArray(Charsets.UTF_8)) out.append(percent(byte.toInt() and 0xFF))
+                index += Character.charCount(codePoint)
+            }
+            return out.toString()
+        }
+
+        private fun percent(value: Int): String = "%" + value.toString(16).uppercase().padStart(2, '0')
+
+        private fun Char.isHexDigit(): Boolean =
+            this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
     }
 }

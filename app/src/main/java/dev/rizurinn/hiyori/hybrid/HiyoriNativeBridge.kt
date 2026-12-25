@@ -69,6 +69,15 @@ class HiyoriNativeBridge(
 
     init {
         channel.setMethodCallHandler(this)
+        // A video shared in while the app was cold arrives as the launch
+        // intent; keep its read grant across restarts when the sender allows it.
+        initialVideoUri?.let { uri ->
+            persistPermission(
+                uri,
+                activity.intent?.flags ?: Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                write = false,
+            )
+        }
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -100,7 +109,25 @@ class HiyoriNativeBridge(
                 "parseSubtitle" -> result.success(
                     subtitlePayload(Uri.parse(call.string("uri")), call.language()),
                 )
-                "openSubtitleSearch" -> onIo(result) {
+                // Two different jobs used to share this method name: opening the
+                // provider's catalogue in the browser (`openSubtitleSearch`, this
+                // handler) and running the in-app search (`searchSubtitles`). The
+                // in-app search overwrote the handler, so the catalogue button
+                // silently did nothing.
+                "openSubtitleSearch" -> {
+                    val url = subtitleSearchUrl(call.string("source"), call.string("query"))
+                    try {
+                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        result.success(null)
+                    } catch (error: android.content.ActivityNotFoundException) {
+                        result.error(
+                            "NO_BROWSER",
+                            "Tidak ada browser untuk membuka katalog subtitle.",
+                            null,
+                        )
+                    }
+                }
+                "searchSubtitles" -> onIo(result) {
                     subtitleWebClient().search(call.string("query")).map(SubtitleHit::toPayload)
                 }
                 "kitsunekkoFiles" -> onIo(result) {
@@ -201,14 +228,14 @@ class HiyoriNativeBridge(
                     }
                 }
                 "dictionaryStatus" -> onIo(result) { dictionaryStatus() }
-                "dictionaries" -> onIo(result) { dictionary.dictionaries().map(DictionaryInfo::toPayload) }
+                "dictionaries" -> onIo(result) { dictionaryList() }
                 "setDictionaryEnabled" -> onIo(result) {
                     dictionary.setDictionaryEnabled(call.long("id"), call.bool("enabled"))
-                    dictionary.dictionaries().map(DictionaryInfo::toPayload)
+                    dictionaryList()
                 }
                 "deleteDictionary" -> onIo(result) {
                     dictionary.deleteDictionary(call.long("id"))
-                    dictionary.dictionaries().map(DictionaryInfo::toPayload)
+                    dictionaryList()
                 }
                 "importDictionary" -> launchOpenDocument(
                     PendingAction.IMPORT_DICTIONARY,
@@ -220,20 +247,20 @@ class HiyoriNativeBridge(
                     val saved = vocabulary.upsert(record)
                     mapOf(
                         "record" to VocabularyCodec.toMap(saved),
-                        "vocabulary" to vocabulary.list().map(VocabularyCodec::toMap),
+                        "vocabulary" to vocabularyList(),
                     )
                 }
                 "mineToAnki" -> onIo(result) { mineToAnki(call) }
                 "vocabulary" -> onIo(result) {
-                    vocabulary.list().map(VocabularyCodec::toMap)
+                    vocabularyList()
                 }
                 "deleteVocabulary" -> onIo(result) {
                     vocabulary.delete(call.long("id"))
-                    vocabulary.list().map(VocabularyCodec::toMap)
+                    vocabularyList()
                 }
                 "setVocabularyState" -> onIo(result) {
                     vocabulary.setState(call.long("id"), call.argument<Number>("state")?.toInt() ?: 0)
-                    vocabulary.list().map(VocabularyCodec::toMap)
+                    vocabularyList()
                 }
                 "exportVocabularyBackup" -> launchCreateDocument(
                     PendingAction.EXPORT_VOCAB,
@@ -304,6 +331,7 @@ class HiyoriNativeBridge(
                     call.argument<Number>("speed")?.toFloat()?.let(store::savePlaybackSpeed)
                     call.argument<Number>("volume")?.toFloat()?.let(store::savePlayerVolume)
                     call.argument<Number>("seekIntervalMs")?.toLong()?.let(store::saveSeekIntervalMs)
+                    call.string("videoAspect").takeIf { it.isNotBlank() }?.let(store::saveVideoAspect)
                     result.success(null)
                 }
                 "savePlaybackPosition" -> {
@@ -366,9 +394,15 @@ class HiyoriNativeBridge(
         activity.runOnUiThread { runCatching { channel.invokeMethod("dictionaryProgress", payload) } }
     }
 
+    private fun dictionaryList(): List<Map<String, Any?>> =
+        dictionaryList()
+
+    private fun vocabularyList(): List<Map<String, Any?>> =
+        vocabularyList()
+
     private fun dictionaryStatus(): Map<String, Any?> = mapOf(
         "ready" to dictionary.isReady(),
-        "dictionaries" to dictionary.dictionaries().map(DictionaryInfo::toPayload),
+        "dictionaries" to dictionaryList(),
     )
 
     private fun lookupResult(surface: String, partOfSpeech: PartOfSpeech?): LookupResult {
@@ -414,8 +448,9 @@ class HiyoriNativeBridge(
             "playbackSpeed" to store.loadPlaybackSpeed(),
             "playerVolume" to store.loadPlayerVolume(),
             "seekIntervalMs" to store.loadSeekIntervalMs(),
+            "videoAspect" to store.loadVideoAspect(),
             "cards" to store.loadCards().map(MiningCard::toPayload),
-            "vocabulary" to vocabulary.list().map(VocabularyCodec::toMap),
+            "vocabulary" to vocabularyList(),
             "readerFontScale" to store.loadReaderFontScale(),
             "rubyScale" to store.loadRubyScale(),
             "furiganaVisible" to store.loadFuriganaVisible(),
@@ -576,12 +611,16 @@ class HiyoriNativeBridge(
                 "terms" to summary.termsImported,
                 "meta" to summary.metaApplied,
                 "skipped" to summary.skippedLines,
-                "dictionaries" to dictionary.dictionaries().map(DictionaryInfo::toPayload),
+                "dictionaries" to dictionaryList(),
             )
         }
     }
 
-    fun receiveExternalVideo(uri: Uri) {
+    fun receiveExternalVideo(
+        uri: Uri,
+        intentFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION,
+    ) {
+        persistPermission(uri, intentFlags, write = false)
         externalVideoUri = uri
         val payload = videoPayload(uri)
         store.recordSource(uri, payload["title"] as? String ?: "")
@@ -997,7 +1036,11 @@ class HiyoriNativeBridge(
         var imagePath: String? = null
         val status = anki.status()
 
-        val videoUri = externalVideoUri
+        // Prefer the URI the running player actually has: `externalVideoUri` is
+        // only set when the video was shared in from another app, so cards
+        // mined from a picker-opened video used to lose their audio/frame.
+        val videoUri = call.string("videoUri").takeIf { it.isNotBlank() }?.let(Uri::parse)
+            ?: externalVideoUri
         if (status == AnkiStatus.Ready && withMedia && videoUri != null) {
             val audio = runCatching { extractor.clipAudio(videoUri, record.startMs, record.endMs) }.getOrNull()
             val frame = runCatching { extractor.frame(videoUri, record.startMs) }.getOrNull()
@@ -1155,7 +1198,7 @@ class HiyoriNativeBridge(
         return mapOf(
             "imported" to records.size,
             "total" to total,
-            "vocabulary" to vocabulary.list().map(VocabularyCodec::toMap),
+            "vocabulary" to vocabularyList(),
         )
     }
 
@@ -1221,122 +1264,3 @@ class HiyoriNativeBridge(
         const val MAX_CARD_FILE_CHARS = 10_000_000
     }
 }
-
-private fun MethodCall.argumentsMap(): Map<*, *> = arguments as? Map<*, *> ?: emptyMap<String, Any?>()
-private fun MethodCall.string(key: String): String = argumentsMap()[key]?.toString().orEmpty()
-private fun MethodCall.long(key: String): Long = (argumentsMap()[key] as? Number)?.toLong() ?: 0L
-private fun MethodCall.bool(key: String): Boolean = argumentsMap()[key] as? Boolean ?: false
-private fun MethodCall.language(): StudyLanguage =
-    runCatching { StudyLanguage.valueOf(string("language")) }.getOrDefault(StudyLanguage.JAPANESE)
-private val StudyLanguage.displayName: String
-    get() = if (this == StudyLanguage.JAPANESE) "Jepang" else "Mandarin"
-private val StudyLanguage.bcp47: String
-    get() = if (this == StudyLanguage.JAPANESE) "ja" else "zh"
-
-private fun MethodCall.toVocabularyRecord(): VocabularyRecord {
-    val map = argumentsMap()
-    return VocabularyRecord(
-        id = long("id"),
-        expression = string("expression"),
-        reading = string("reading"),
-        pitchAccent = (map["pitchAccent"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty(),
-        meaning = string("meaning"),
-        sentence = string("sentence"),
-        sourceTitle = string("sourceTitle"),
-        startMs = long("startMs"),
-        endMs = long("endMs"),
-        language = string("language").ifBlank { "JAPANESE" },
-        learningState = (map["learningState"] as? Number)?.toInt() ?: 0,
-        aiTranslation = string("aiTranslation"),
-    )
-}
-
-private fun MethodCall.toMiningCard(): MiningCard = MiningCard(
-    expression = string("expression"),
-    reading = string("reading"),
-    meaning = string("meaning"),
-    sentence = string("sentence"),
-    language = language(),
-    sourceTitle = string("sourceTitle"),
-    timestampMs = long("timestampMs"),
-)
-
-private fun SubtitleCue.toPayload(): Map<String, Any?> = mapOf(
-    "index" to index,
-    "startMs" to startMs,
-    "endMs" to endMs,
-    "text" to text,
-)
-
-private fun MorphemeToken.toWordToken(): WordToken = WordToken(
-    surface = surface,
-    reading = reading,
-    baseForm = baseForm,
-    partOfSpeech = partOfSpeech.wireName(),
-    startOffset = startOffset,
-    endOffset = endOffset,
-    pitchAccent = pitchAccent,
-    ruby = ruby.map { RubyRunPayload(it.text, it.reading, it.startOffset, it.endOffset) },
-    deinflectionDepth = deinflectionDepth,
-)
-
-private fun WordToken.toPayload(): Map<String, Any?> = mapOf(
-    "surface" to surface,
-    "reading" to reading,
-    "baseForm" to baseForm,
-    "partOfSpeech" to partOfSpeech,
-    "startOffset" to startOffset,
-    "endOffset" to endOffset,
-    "pitchAccent" to pitchAccent,
-    "ruby" to ruby.map(RubyRunPayload::toPayload),
-    "deinflectionDepth" to deinflectionDepth,
-)
-
-private fun RubyRunPayload.toPayload(): Map<String, Any?> = mapOf(
-    "text" to text,
-    "reading" to reading,
-    "start" to start,
-    "end" to end,
-)
-
-private fun LookupResult.toPayload(): Map<String, Any?> = mapOf(
-    "surface" to surface,
-    "reading" to reading,
-    "baseForm" to baseForm,
-    "partOfSpeech" to partOfSpeech,
-    "pitchAccent" to pitchAccent,
-    "frequencyRank" to frequencyRank,
-    "entries" to entries.map(LookupEntry::toPayload),
-)
-
-private fun LookupEntry.toPayload(): Map<String, Any?> = mapOf(
-    "dictionary" to dictionary,
-    "tags" to tags,
-    "meanings" to meanings,
-)
-
-private fun DictionaryInfo.toPayload(): Map<String, Any?> = mapOf(
-    "id" to id,
-    "title" to title,
-    "revision" to revision,
-    "priority" to priority,
-    "enabled" to enabled,
-    "termCount" to termCount,
-)
-
-private fun DictionaryHit.toPayload(): Map<String, Any?> = mapOf(
-    "termId" to termId,
-    "expression" to expression,
-    "reading" to reading,
-    "meanings" to meanings,
-)
-
-private fun MiningCard.toPayload(): Map<String, Any?> = mapOf(
-    "expression" to expression,
-    "reading" to reading,
-    "meaning" to meaning,
-    "sentence" to sentence,
-    "language" to language.name,
-    "sourceTitle" to sourceTitle,
-    "timestampMs" to timestampMs,
-)

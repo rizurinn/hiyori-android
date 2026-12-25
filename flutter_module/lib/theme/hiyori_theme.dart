@@ -61,7 +61,7 @@ abstract final class HiyoriTheme {
       cardColor: palette.surface,
       dividerColor: palette.border,
       dividerTheme: DividerThemeData(
-        color: palette.border,
+        color: palette.borderSubtle,
         thickness: 1,
         space: 1,
       ),
@@ -132,7 +132,7 @@ abstract final class HiyoriTheme {
             EdgeInsets.symmetric(horizontal: HiyoriSpace.lg),
           ),
           shape: const WidgetStatePropertyAll<OutlinedBorder>(
-            RoundedRectangleBorder(borderRadius: HiyoriRadius.pillAll),
+            RoundedRectangleBorder(borderRadius: HiyoriRadius.buttonAll),
           ),
           textStyle: WidgetStatePropertyAll<TextStyle>(
             text.labelLarge ?? const TextStyle(),
@@ -165,7 +165,7 @@ abstract final class HiyoriTheme {
             EdgeInsets.symmetric(horizontal: HiyoriSpace.lg),
           ),
           shape: const WidgetStatePropertyAll<OutlinedBorder>(
-            RoundedRectangleBorder(borderRadius: HiyoriRadius.pillAll),
+            RoundedRectangleBorder(borderRadius: HiyoriRadius.buttonAll),
           ),
           textStyle: WidgetStatePropertyAll<TextStyle>(
             text.labelLarge ?? const TextStyle(),
@@ -294,7 +294,7 @@ abstract final class HiyoriTheme {
         surfaceTintColor: Colors.transparent,
         indicatorColor: palette.accentSoft,
         elevation: 0,
-        height: 68,
+        height: 64,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         labelTextStyle: WidgetStateProperty.resolveWith<TextStyle>((
           states,

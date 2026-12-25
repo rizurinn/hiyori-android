@@ -101,9 +101,7 @@ void main() {
       expect(taps, 1);
     });
 
-    testWidgets('pressing the card collapses the hard shadow', (
-      WidgetTester tester,
-    ) async {
+    testWidgets('cards stay flat while pressed', (WidgetTester tester) async {
       await tester.pumpWidget(
         _harness(
           HiyoriSectionCard(
@@ -123,7 +121,8 @@ void main() {
             const <BoxShadow>[];
       }
 
-      expect(shadows(), isNotEmpty);
+      // Flat at rest: the hairline border is the whole edge treatment.
+      expect(shadows(), isEmpty);
 
       final TestGesture gesture = await tester.startGesture(
         tester.getCenter(find.byType(HiyoriSectionCard)),
@@ -133,7 +132,7 @@ void main() {
 
       await gesture.up();
       await tester.pumpAndSettle();
-      expect(shadows(), isNotEmpty);
+      expect(shadows(), isEmpty);
     });
 
     testWidgets('a static card is not focusable', (
@@ -185,12 +184,12 @@ void main() {
       await tester.pumpAndSettle();
 
       const Map<HiyoriStatus, Color> expected = <HiyoriStatus, Color>{
-        HiyoriStatus.live: Color(0xFF15803D),
-        HiyoriStatus.ready: Color(0xFF2563EB),
-        HiyoriStatus.pending: Color(0xFF92400E),
-        HiyoriStatus.offline: Color(0xFF1E3A8A),
-        HiyoriStatus.error: Color(0xFFB91C1C),
-        HiyoriStatus.neutral: Color(0xFF1D4ED8),
+        HiyoriStatus.live: Color(0xFF1F6B3F),
+        HiyoriStatus.ready: Color(0xFF1F5C4A),
+        HiyoriStatus.pending: Color(0xFF7A4A12),
+        HiyoriStatus.offline: Color(0xFF45423C),
+        HiyoriStatus.error: Color(0xFFA32F2F),
+        HiyoriStatus.neutral: Color(0xFF6B6660),
       };
 
       for (final HiyoriStatus status in HiyoriStatus.values) {

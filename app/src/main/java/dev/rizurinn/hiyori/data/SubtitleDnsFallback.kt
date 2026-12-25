@@ -2,7 +2,6 @@ package dev.rizurinn.hiyori.data
 
 import org.json.JSONObject
 import java.net.InetAddress
-import java.net.URL
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -82,14 +81,13 @@ class SubtitleDnsFallback(
             return parts.all { part -> part.toIntOrNull() in 0..255 }
         }
 
+        private val http = HiyoriHttp(4_000, 4_000)
+
         private fun httpGet(url: String): String {
-            val connection = URL(url).openConnection() as java.net.HttpURLConnection
-            connection.connectTimeout = 4_000
-            connection.readTimeout = 4_000
-            connection.setRequestProperty("accept", "application/dns-json")
+            val connection = http.open(url, headers = mapOf("accept" to "application/dns-json"))
             try {
                 if (connection.responseCode !in 200..299) throw UnknownHostException(url)
-                return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                return http.readText(connection)
             } finally {
                 connection.disconnect()
             }

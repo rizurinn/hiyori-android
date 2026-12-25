@@ -6,7 +6,6 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
 import java.net.SocketTimeoutException
-import java.net.URL
 import java.net.UnknownHostException
 
 /**
@@ -25,6 +24,7 @@ class AiTranslationClient(
     private val geminiBaseUrl: String = "https://generativelanguage.googleapis.com",
     private val openAiBaseUrl: String = "https://api.openai.com",
 ) {
+    private val http = HiyoriHttp(connectTimeoutMs, readTimeoutMs, USER_AGENT)
 
     /** Explanation failed; [code] is a stable wire name for the Flutter side. */
     class AiClientException(val code: String, message: String) : Exception(message)
@@ -307,28 +307,22 @@ class AiTranslationClient(
     }
 
     private fun open(url: String, authHeader: String?): HttpURLConnection {
-        val connection = try {
-            (URL(url).openConnection() as HttpURLConnection)
+        val headers = buildMap {
+            put("Content-Type", "application/json; charset=utf-8")
+            if (authHeader != null) put("Authorization", authHeader)
+        }
+        return try {
+            http.open(url, method = "POST", headers = headers).apply { doOutput = true }
         } catch (error: MalformedURLException) {
             throw AiClientException(CODE_BAD_RESPONSE, "Endpoint AI tidak valid: $url.")
         }
-        connection.connectTimeout = connectTimeoutMs
-        connection.readTimeout = readTimeoutMs
-        connection.requestMethod = "POST"
-        connection.doOutput = true
-        connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        connection.setRequestProperty("User-Agent", USER_AGENT)
-        if (authHeader != null) connection.setRequestProperty("Authorization", authHeader)
-        return connection
     }
 
     private fun readBody(connection: HttpURLConnection, body: JSONObject): String {
         try {
-            connection.outputStream.use { stream ->
-                stream.write(body.toString().toByteArray(Charsets.UTF_8))
-            }
+            http.writeText(connection, body.toString())
             return when (connection.responseCode) {
-                in 200..299 -> connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                in 200..299 -> http.readText(connection)
                 401, 403 -> throw AiClientException(
                     CODE_AUTH,
                     "API key AI ditolak (HTTP ${connection.responseCode}). Periksa Pengaturan.",

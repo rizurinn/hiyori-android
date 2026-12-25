@@ -321,6 +321,11 @@ void main() {
       find.byKey(const Key('anki-field-meaning')),
       'Glossary',
     );
+    // Settings is a lazy list and the dictionary rows now carry a delete
+    // button, so the Anki save button sits below the fold: bring it into the
+    // viewport before tapping instead of tapping an off-screen offset.
+    await tester.ensureVisible(save);
+    await tester.pumpAndSettle();
     await tester.tap(save);
     await tester.pumpAndSettle();
 

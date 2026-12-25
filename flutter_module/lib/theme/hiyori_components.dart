@@ -64,6 +64,9 @@ class _HiyoriSectionCardState extends State<HiyoriSectionCard> {
       HiyoriCardVariant.sunken => palette.surfaceSunken,
       HiyoriCardVariant.shell => palette.surfaceOverlay,
     };
+    // Flat by default: the hairline border is the edge. Only the floating
+    // `shell` variant keeps an elevation, so a sheet still reads as above the
+    // page rather than pasted on it.
     final List<BoxShadow> shadow = widget.variant == HiyoriCardVariant.shell
         ? palette.overlayShadow
         : palette.cardShadow;
@@ -122,13 +125,7 @@ class _HiyoriSectionCardState extends State<HiyoriSectionCard> {
         boxShadow: _pressed
             ? const <BoxShadow>[]
             : (_hovered && interactive && widget.variant != HiyoriCardVariant.shell
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: palette.shadowHard,
-                        offset: const Offset(0, 3),
-                        blurRadius: 0,
-                      ),
-                    ]
+                  ? palette.overlayShadow
                   : shadow),
       ),
       // The transparent Material gives ListTile/InkWell descendants an ink
@@ -208,12 +205,12 @@ class _Header extends StatelessWidget {
         borderRadius: const BorderRadius.vertical(
           top: Radius.circular(HiyoriRadius.card - 1),
         ),
-        border: Border(bottom: BorderSide(color: palette.border)),
+        border: Border(bottom: BorderSide(color: palette.borderSubtle)),
       ),
       child: Row(
         children: <Widget>[
           if (icon != null) ...<Widget>[
-            Icon(icon, size: 18, color: palette.textSecondary),
+            Icon(icon, size: 16, color: palette.textSecondary),
             const SizedBox(width: HiyoriSpace.xs),
           ],
           Expanded(
@@ -226,7 +223,7 @@ class _Header extends StatelessWidget {
                     eyebrow!,
                     style: (text.labelSmall ?? const TextStyle()).copyWith(
                       color: palette.textMuted,
-                      letterSpacing: 0.6,
+                      letterSpacing: 0.4,
                     ),
                   ),
                 if (title != null)
