@@ -48,6 +48,35 @@ class AiCacheDb private constructor(private val db: SQLiteDatabase) {
         )
     }
 
+    fun forEach(action: (String, Entry) -> Unit) {
+        db.rawQuery("SELECT cache_key, translation, nuance, grammar, created_at FROM ai_cache", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                action(
+                    cursor.getString(0),
+                    Entry(cursor.getString(1), cursor.getString(2), decodeGrammar(cursor.getString(3)), cursor.getLong(4)),
+                )
+            }
+        }
+    }
+
+    /** Backup restore: answers already cached here stay. Returns how many were new. */
+    fun addMissing(entries: Sequence<Pair<String, Entry>>): Int {
+        val before = count()
+        db.beginTransaction()
+        try {
+            for ((key, entry) in entries) {
+                db.execSQL(
+                    "INSERT OR IGNORE INTO ai_cache (cache_key, translation, nuance, grammar, created_at) VALUES (?, ?, ?, ?, ?)",
+                    arrayOf(key, entry.translation, entry.nuance, encodeGrammar(entry.grammar), entry.createdAt),
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return count() - before
+    }
+
     fun clear() {
         db.execSQL("DELETE FROM ai_cache")
     }

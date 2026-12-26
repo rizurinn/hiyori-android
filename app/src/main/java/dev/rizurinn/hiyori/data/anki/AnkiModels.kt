@@ -102,6 +102,11 @@ object AnkiNoteBuilder {
         }.toTypedArray()
     }
 
+    private val markup = Regex("<[^>]*>|&nbsp;|$ZERO_WIDTH")
+
+    /** A field as the learner reads it; Anki's editor may wrap a word in HTML. */
+    fun plainText(field: String): String = field.replace(markup, "").trim()
+
     /** Anki's `csum`: the first 32 bits of the first field's SHA-1. */
     fun checksum(field: String): Long =
         java.security.MessageDigest.getInstance("SHA-1").digest(field.toByteArray(Charsets.UTF_8))

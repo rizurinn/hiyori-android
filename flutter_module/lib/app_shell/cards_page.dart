@@ -199,6 +199,12 @@ class _CardsPageState extends State<CardsPage> {
                     ),
                   ),
                   OutlinedButton.icon(
+                    key: const Key('anki-sync'),
+                    onPressed: state.vocabulary.isEmpty ? null : state.syncAnki,
+                    icon: const Icon(Icons.sync_rounded),
+                    label: const Text('Ambil progres Anki'),
+                  ),
+                  OutlinedButton.icon(
                     onPressed: state.importVocabularyBackup,
                     icon: const Icon(Icons.file_upload_outlined),
                     label: const Text('Impor cadangan'),

@@ -26,7 +26,6 @@ App-scoped request/response methods:
 | Method | Direction | Purpose |
 |---|---|---|
 | `bootstrap` | Flutter → Android | Load language, pause behaviour, subtitle offset/style, player preferences, cards, demo cues, and a video opened through an external intent |
-| `pickVideo` | Flutter → Android | Open Android's `video/*` picker and retain read permission where available |
 | `pickSubtitle` | Flutter → Android | Open the subtitle picker and parse SRT, WebVTT, ASS, or SSA for the requested study language |
 | `parseSubtitle` | Flutter → Android | Re-read a retained subtitle URI for another language, primarily Japanese/Mandarin style switching in JPSC/JPCH scripts |
 | `openSubtitleSearch` | Flutter → Android | Open Nekomoe or Jimaku in the user's browser; Hiyori does not scrape or redistribute subtitle files |
@@ -42,6 +41,12 @@ App-scoped request/response methods:
 | `importCards` | Flutter → Android | Pick JSON/CSV, parse it, deduplicate it, persist it, and return counts |
 | `exportCardsJson` | Flutter → Android | Ask the user for a destination and write `hiyori-cards/1` JSON |
 | `exportCardsCsv` | Flutter → Android | Ask the user for a destination and write UTF-8 CSV |
+| `scanSettings`, `saveScanSettings`, `pickScanFolder` | Flutter → Android | Read and change where videos are looked for and what is left out |
+| `scanMedia` | Flutter → Android | Scan folders and gallery, attach neighbouring subtitles, relink lost entries |
+| `requestVideoAccess`, `openAllFilesAccess` | Flutter → Android | Optional permissions of the scan |
+| `syncAnki` | Flutter → Android | Read review progress from AnkiDroid and update learning states |
+| `recordActivity`, `immersionStats` | Flutter → Android | Add watch time and lines to today; each day of the last eight weeks |
+| `exportBackup`, `shareBackup`, `importBackup` | Flutter → Android | One `.zip` with everything except videos and dictionaries |
 | `shareCard` | Flutter → Android | Open Android's share sheet with one card as plain text |
 
 Document-picker methods keep one pending `MethodChannel.Result` and one pending action. A second picker request is rejected until the first returns. `MainActivity.onActivityResult` forwards results to the bridge. Subtitle and video URIs request persistable read access where the document provider supports it.
@@ -161,7 +166,8 @@ The generated `flutter_module/.android` directory is build plumbing and must not
 
 - File content is untrusted input. Subtitle and card imports have size limits and are parsed as data, never executed.
 - The bridge returns user-actionable error messages to Flutter instead of silently swallowing failures.
-- Hiyori requests no broad storage permission; access goes through Android's document APIs.
+- Picked files and folders go through Android's document APIs. Gallery and all-files access are optional, used only by the media scan, and requested when the user switches them on.
+- A backup is untrusted input: only listed preference keys with the right type are restored, archive paths are reduced to file names, and sizes are bounded.
 - The host manifest explicitly removes `INTERNET` and `ACCESS_NETWORK_STATE` entries contributed by Flutter debug and Media3 library manifests; the verified APK contains neither permission.
 - Subtitle search launches the user's browser through `ACTION_VIEW`, so networking remains outside Hiyori.
 - Media URIs and subtitle contents must not be included in production telemetry or crash logs.

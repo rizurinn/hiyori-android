@@ -25,9 +25,18 @@ Kotlin Android host (app)
 └── HiyoriPlayerView (Media3/ExoPlayer platform view, SurfaceView, 200 ms progress ticker)
 ```
 
-The app is SAF-based (no broad storage permissions) and declares only `INTERNET` and `ACCESS_NETWORK_STATE`. Cleartext HTTP is permitted through `res/xml/network_security_config.xml` so local or custom endpoints (for example `http://<host>:<port>/v1`) work on Android 15/16.
+Videos and folders are chosen through Android's own picker (SAF), which needs no storage permission. Media scanning can also use two optional permissions, asked for only when switched on: video access for Android's gallery, and all-files access so subtitles beside gallery videos can be read. Google Play reviews all-files access strictly; this APK is distributed on GitHub. Cleartext HTTP is permitted through `res/xml/network_security_config.xml` so local or custom endpoints (for example `http://<host>:<port>/v1`) work on Android 15/16.
 
 ## Features
+
+### Library and media scan
+
+- Videos enter the library through the scan, or when another app opens one with Hiyori. There is no single-file picker; a file picker appears only to relink a lost video or to attach a subtitle the scan did not match.
+- **Pindai media** (Library or Settings) looks through chosen folders, including subfolders, and optionally through Android's video gallery, which is off at first so camera videos stay out. It runs again in the background at every start.
+- A `.srt`, `.ass`, `.ssa` or `.vtt` file with a similar name in the same folder is attached automatically. Japanese files are preferred and files marked as another language are ignored.
+- Filters: minimum length (60 seconds at first), excluded folders, and file name keywords regardless of case. A file found through both a folder and the gallery is listed once. A scanned video removed from the library stays away until **Tampilkan lagi**.
+- An entry whose file can no longer be read, for example after restoring a backup, is linked to the scanned file of the same name and keeps its position and subtitle.
+- A card on the Library page shows this week's active watch time, subtitle lines played and words saved. A tap opens charts for each of the three: the days of a week and the last eight weeks, where tapping a column shows its value.
 
 ### Player and transcript
 
@@ -58,7 +67,15 @@ The app is SAF-based (no broad storage permissions) and declares only `INTERNET`
 - The word sheet can be dragged to any height, keeps that height, and moves to another word in one tap. Saving a card works without a dictionary.
 - One-tap mining from the dictionary sheet creates an AnkiDroid note with target word, reading, pitch accent, definition, full Japanese sentence and optional AI translation.
 - Captures the audio of the line (`.m4a` copied from AAC, otherwise decoded to `.wav`) and the exact video frame (`.jpg`), passed to AnkiDroid through `FileProvider`. Cards sent from the Cards page get them too while the video is in the Library, and cards already in Anki without media are completed.
+- Review progress comes back: when the app starts or returns to the foreground, or with **Ambil progres Anki**, words with an interval of 21 days or more (what Anki calls mature) become **Hafal** and reviewed ones **Belajar**. A lapse in Anki lowers the word again; a state chosen by hand is kept. Only Hiyori's note type and the one chosen in Settings are read.
+- Words marked **Hafal** lose their furigana and romaji in the transcript, in every episode. Tap the word to see the reading, or turn this off in Settings.
 - Configurable AnkiDroid field mapping (including audio and image fields), deck and note type.
+
+### Backup
+
+- **Cadangan & pemulihan** in Settings saves or shares one `.zip` with cards and their states, study notes, the AI translation cache, attached subtitles, watch history and settings including AI platforms. Videos and dictionaries are not included.
+- API keys are left out unless switched on; they are then stored unencrypted. Without them, restored AI platforms stay off until a key is entered.
+- Restoring adds to what is on the phone. Existing cards, translations, positions and keys are kept; display and player settings are replaced.
 
 ## Build and verify
 
@@ -74,7 +91,7 @@ Android configuration:
 - Application ID: `dev.rizurinn.hiyori`
 - Minimum Android: API 31 (Android 12)
 - Target / Compile SDK: API 36 (Android 16)
-- Version: `0.7.0-alpha09` (`versionCode 15`)
+- Version: `0.7.0-alpha11` (`versionCode 17`)
 
 Create `local.properties`:
 
@@ -119,6 +136,7 @@ app/src/main/java/dev/rizurinn/hiyori/
 │   ├── MediaSource.kt              (library entry model + JSON codec)
 │   ├── Subtitle.kt, SubtitleWebClient.kt, SubtitleDnsFallback.kt
 │   ├── AiTranslationClient.kt, AiCacheDb.kt
+│   ├── ImmersionStats.kt, backup/..., scan/...   (weekly notes, zip backup, media scan)
 │   ├── anki/AnkiDroidApi.kt, AnkiMediaExtractor.kt, AnkiModels.kt
 │   └── dictionary/...              (on-demand lexicon/database, Yomichan import)
 └── hybrid/

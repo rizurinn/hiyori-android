@@ -93,7 +93,7 @@ void main() {
     expect(find.text('Library'), findsWidgets);
     expect(find.text('Cards'), findsOneWidget);
     expect(find.text('Settings'), findsOneWidget);
-    expect(find.text('Open video'), findsOneWidget);
+    expect(find.text('Pilih folder'), findsOneWidget);
   });
 
   testWidgets('language selector switches to Mandarin', (tester) async {

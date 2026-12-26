@@ -53,6 +53,7 @@ class LibrarySource {
     this.durationMs = 0,
     this.progress = 0,
     this.updatedAtMs = 0,
+    this.folder = '',
   });
 
   final String uri;
@@ -66,6 +67,9 @@ class LibrarySource {
 
   /// Milliseconds since epoch of the last time the item was opened or watched.
   final int updatedAtMs;
+
+  /// Folder a media scan found the video in; empty for picked files.
+  final String folder;
 
   bool get hasSubtitle {
     final name = subtitleName;
@@ -114,7 +118,7 @@ class LibrarySource {
         .split(RegExp(r'\s+'))
         .where((token) => token.isNotEmpty);
     if (tokens.isEmpty) return true;
-    final haystack = '${title.toLowerCase()} ${(subtitleName ?? '').toLowerCase()} ${uri.toLowerCase()}';
+    final haystack = '${title.toLowerCase()} ${(subtitleName ?? '').toLowerCase()} ${folder.toLowerCase()} ${uri.toLowerCase()}';
     return tokens.every(haystack.contains);
   }
 
@@ -146,6 +150,7 @@ class LibrarySource {
       durationMs: durationMs < 0 ? 0 : durationMs,
       progress: reported.clamp(0.0, 1.0) > 0 ? reported.clamp(0.0, 1.0) : derived,
       updatedAtMs: (map['updatedAt'] as num?)?.toInt() ?? 0,
+      folder: map['folder']?.toString() ?? '',
     );
   }
 

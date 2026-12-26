@@ -20,6 +20,7 @@ class _LibraryPageState extends State<LibraryPage> {
   void initState() {
     super.initState();
     state.addListener(_onStateChanged);
+    unawaited(state.refreshImmersion());
   }
 
   void _onStateChanged() {
@@ -59,8 +60,21 @@ class _LibraryPageState extends State<LibraryPage> {
       children: <Widget>[
         const PageHeader(eyebrow: 'Hiyori', title: 'Media tersimpan'),
         const SizedBox(height: HiyoriSpace.md),
-        LibraryActions(state: state),
-        const SizedBox(height: HiyoriSpace.md),
+        ImmersionNote(weeks: state.immersionWeeks),
+        if (state.sources.isNotEmpty) ...<Widget>[
+          OutlinedButton.icon(
+            key: const Key('library-scan'),
+            onPressed: () => _showMediaScan(context, state),
+            icon: state.scanning
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.radar_rounded, size: 18),
+            label: const Text('Pindai media'),
+          ),
+          const SizedBox(height: HiyoriSpace.md),
+        ],
         TextField(
           controller: _search,
           onChanged: state.setLibraryQuery,
@@ -121,11 +135,12 @@ class _LibraryPageState extends State<LibraryPage> {
           HiyoriEmptyState(
             title: 'Belum ada media',
             message:
-                'Video yang kamu buka lewat Hiyori akan muncul di sini bersama posisi terakhir dan subtitle-nya.',
+                'Pilih folder anime Anda. Video dan subtitle di dalamnya muncul di sini otomatis, juga saat ada episode baru.',
             icon: Icons.video_library_outlined,
             action: FilledButton.tonal(
-              onPressed: state.openVideo,
-              child: const Text('Buka video'),
+              key: const Key('library-scan'),
+              onPressed: () => _showMediaScan(context, state),
+              child: const Text('Pilih folder'),
             ),
           )
         else if (items.isEmpty)
@@ -182,20 +197,6 @@ class _LibraryPageState extends State<LibraryPage> {
                 ],
               ),
             ],
-          ),
-        ),
-        const SizedBox(height: HiyoriSpace.sm),
-        SectionCard(
-          title: 'Sumber aktif',
-          child: ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.movie_rounded, color: palette.accent),
-            title: Text(state.sourceTitle),
-            subtitle: Text(state.mediaUri ?? 'Belum ada video yang dibuka.'),
-            trailing: FilledButton.tonal(
-              onPressed: state.openVideo,
-              child: const Text('Buka'),
-            ),
           ),
         ),
       ],
@@ -361,7 +362,8 @@ class _LibraryItemCard extends StatelessWidget {
                     ),
                     const SizedBox(height: HiyoriSpace.xxs),
                     Text(
-                      '${source.kindLabel} · ${source.subtitleLabel}',
+                      '${source.folder.isEmpty ? source.kindLabel : source.folder} · '
+                      '${source.subtitleLabel}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

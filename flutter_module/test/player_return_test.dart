@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hiyori_flutter/library/library_source.dart';
 import 'package:hiyori_flutter/main.dart';
 import 'package:hiyori_flutter/subtitles/subtitle_search_sheet.dart';
 import 'package:hiyori_flutter/theme/hiyori_theme.dart';
@@ -25,7 +26,6 @@ void main() {
             'sources': [video],
           };
         case 'openSource':
-        case 'pickVideo':
           return video;
         case 'dictionaries':
           return [];
@@ -113,7 +113,7 @@ void main() {
   testWidgets('picker then Library reopen keeps video above transcript', (
     tester,
   ) async {
-    await state.openVideo();
+    await state.openSource(LibrarySource.fromMap(video)!);
     await state.setFullscreenPlayer(false);
     expect(system.last.arguments, {'mode': 'auto'});
     await state.openSource(state.sources.single);
@@ -136,7 +136,7 @@ void main() {
   });
 
   test('a player hands its position only to the same video', () async {
-    await state.openVideo();
+    await state.openSource(LibrarySource.fromMap(video)!);
     state.capturePlayerHandoff(const PlayerSnapshot(positionMs: 1254000));
     expect(state.takePlayerHandoff()?.positionMs, 1254000);
     state.capturePlayerHandoff(const PlayerSnapshot(positionMs: 1254000));
@@ -199,7 +199,7 @@ void main() {
     () async {
       expect(await state.enterPipMode(), isFalse);
       expect(system, isEmpty);
-      await state.openVideo();
+      await state.openSource(LibrarySource.fromMap(video)!);
       expect(system.any((c) => c.method == 'enterPipMode'), isFalse);
       expect(await state.enterPipMode(), isTrue);
       await state.setFullscreenPlayer(false);
@@ -229,7 +229,7 @@ void main() {
   test(
     'relaunch loads saved source and opening it uses a short notice',
     () async {
-      await state.openVideo();
+      await state.openSource(LibrarySource.fromMap(video)!);
       final saved = state.mediaUri;
       state.dispose();
       state = AppState();

@@ -141,6 +141,14 @@ object MediaSourceStore {
     fun remove(sources: List<MediaSource>, uri: String): List<MediaSource> =
         sources.filterNot { it.uri == uri }
 
+    /** Points an entry at another file; subtitle, position and place in the list stay. */
+    fun move(sources: List<MediaSource>, from: String, to: String, title: String): List<MediaSource> {
+        val old = sources.firstOrNull { it.uri == from } ?: return sources
+        return normalize(sources.filterNot { it.uri == from || it.uri == to } + old.copy(uri = to, title = title))
+    }
+
+    fun merge(sources: List<MediaSource>, added: List<MediaSource>): List<MediaSource> = normalize(sources + added)
+
     private fun normalize(sources: List<MediaSource>): List<MediaSource> =
         sources.sortedByDescending { it.updatedAt }.take(MAX_SOURCES)
 }

@@ -79,6 +79,10 @@ class _PlayerCardState extends State<PlayerCard> {
   void initState() {
     super.initState();
     widget.state.addListener(_onAppStateChanged);
+    // Fires for the pause button as well as for a pause ExoPlayer reports by itself.
+    isPlayingNotifier.addListener(() {
+      if (!isPlayingNotifier.value) unawaited(widget.state.saveActivity());
+    });
     _pendingHandoff = widget.state.takePlayerHandoff();
     if (widget.fullscreen) {
       widget.state.fullscreenExitHandler = _toggleFullscreen;
@@ -106,7 +110,10 @@ class _PlayerCardState extends State<PlayerCard> {
     if (widget.fullscreen) widget.state.fullscreenExitHandler = null;
     widget.state.seekHandler = null;
     if (snapshot.positionMs > 0) {
-      unawaited(widget.state.persistPlaybackPosition(snapshot.positionMs));
+      unawaited(widget.state.persistPlaybackPosition(
+          snapshot.positionMs,
+          durationMs: snapshot.durationMs,
+        ));
     }
     super.dispose();
   }
@@ -307,6 +314,7 @@ class _PlayerCardState extends State<PlayerCard> {
     if (!mounted) return;
     widget.state.positionNotifier.value = positionMs;
     widget.state.updateCueForPosition(positionMs);
+    widget.state.meterPlayback(positionMs, playing: isPlaying);
     final effectiveDuration = durationMs > 0 ? durationMs : snapshot.durationMs;
     if (effectiveDuration != snapshot.durationMs) {
       setState(() {
@@ -402,7 +410,10 @@ class _PlayerCardState extends State<PlayerCard> {
       if (needsRebuild) setState(() {});
       widget.state.updateCueForPosition(next.positionMs);
       if (next.positionMs > 0 && next.positionMs % 5000 < 450) {
-        unawaited(widget.state.persistPlaybackPosition(next.positionMs));
+        unawaited(widget.state.persistPlaybackPosition(
+            next.positionMs,
+            durationMs: next.durationMs,
+          ));
       }
     } catch (_) {
       // Surface may be rebuilding. The next tick retries.
@@ -526,7 +537,10 @@ class _PlayerCardState extends State<PlayerCard> {
           repeatEndMs: _repeatEndMs,
         );
         if (latest.positionMs > 0) {
-          await widget.state.persistPlaybackPosition(latest.positionMs);
+          await widget.state.persistPlaybackPosition(
+            latest.positionMs,
+            durationMs: latest.durationMs,
+          );
         }
       } on PlatformException {
         widget.state.capturePlayerHandoff(
@@ -1298,6 +1312,7 @@ class _PlayerCardState extends State<PlayerCard> {
             result: widget.state.selectedLookup,
             loading: widget.state.lookupLoading,
             showFurigana: widget.state.furiganaVisible,
+            known: widget.state.selectedKnown,
             showPitch: widget.state.pitchVisible,
             onMine: widget.state.saveSelectedCard,
             onDownloadDictionary: widget.state.dictionaryMissing
@@ -1364,6 +1379,7 @@ class _PlayerCardState extends State<PlayerCard> {
           result: widget.state.selectedLookup,
           loading: widget.state.lookupLoading,
           showFurigana: widget.state.furiganaVisible,
+          known: widget.state.selectedKnown,
           showPitch: widget.state.pitchVisible,
           onMine: widget.state.saveSelectedCard,
           onDownloadDictionary: widget.state.dictionaryMissing
@@ -1428,6 +1444,7 @@ class _PlayerCardState extends State<PlayerCard> {
         result: widget.state.selectedLookup,
         loading: widget.state.lookupLoading,
         showFurigana: widget.state.furiganaVisible,
+        known: widget.state.selectedKnown,
         showPitch: widget.state.pitchVisible,
         onMine: widget.state.saveSelectedCard,
         onDownloadDictionary: widget.state.dictionaryMissing

@@ -27,6 +27,9 @@ part 'app_shell/cards_page.dart';
 part 'app_shell/subtitle_sources_card.dart';
 part 'app_shell/ai_settings_card.dart';
 part 'app_shell/settings_page.dart';
+part 'app_shell/immersion_card.dart';
+part 'app_shell/backup_card.dart';
+part 'app_shell/media_scan_card.dart';
 
 @visibleForTesting
 const hiyoriChannel = MethodChannel('dev.rizurinn.hiyori/app');
@@ -433,6 +436,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _clearSubtitle() {
+    _meter.newTrack();
     cueTranslations.clear();
     lookupCue = null;
     aiExplanation = null;
@@ -542,7 +546,30 @@ class AppState extends ChangeNotifier {
   List<LibrarySource> sources = const <LibrarySource>[];
   String libraryQuery = '';
   LibraryFilter libraryFilter = LibraryFilter.all;
-  List<VocabularyEntry> vocabulary = const <VocabularyEntry>[];
+  List<VocabularyEntry> _vocabulary = const <VocabularyEntry>[];
+  List<VocabularyEntry> get vocabulary => _vocabulary;
+  set vocabulary(List<VocabularyEntry> value) {
+    _vocabulary = value;
+    _knownWords = {
+      for (final entry in value)
+        if (entry.learningState == LearningState.known) entry.expression,
+    };
+  }
+
+  Set<String> _knownWords = const <String>{};
+
+  /// True for a word marked "Hafal", by hand or by its reviews in AnkiDroid.
+  bool isKnown(WordToken token) =>
+      _knownWords.contains(token.baseForm) ||
+      _knownWords.contains(token.surface);
+
+  bool get selectedKnown {
+    final token = selectedToken;
+    return token != null && isKnown(token);
+  }
+
+  /// Known words show no furigana or romaji in the transcript.
+  bool hideKnownReadings = true;
   String vocabularyQuery = '';
   VocabularyFilter vocabularyFilter = VocabularyFilter.all;
   double readerFontScale = 1;
@@ -611,6 +638,199 @@ class AppState extends ChangeNotifier {
     if (libraryFilter == filter) return;
     libraryFilter = filter;
     notifyListeners();
+  }
+
+  final ImmersionMeter _meter = ImmersionMeter();
+
+  /// Study activity per week, this week first; empty until loaded.
+  List<ImmersionWeek> immersionWeeks = const <ImmersionWeek>[];
+
+  /// Called on every playback tick; writes to the store twice a minute.
+  void meterPlayback(int positionMs, {required bool playing}) {
+    _meter.tick(
+      positionMs,
+      playing: playing,
+      cue: activeCueNotifier.value,
+    );
+    if (_meter.watchMs >= 30000) unawaited(saveActivity());
+  }
+
+  Future<void> saveActivity() async {
+    final (int watchMs, int lines) = _meter.take();
+    if (watchMs == 0 && lines == 0) return;
+    try {
+      await hiyoriChannel.invokeMethod<void>('recordActivity', {
+        'watchMs': watchMs,
+        'lines': lines,
+      });
+    } on Exception {
+      // Statistics never get in the way of playback.
+    }
+  }
+
+  Future<void> refreshImmersion() async {
+    await saveActivity();
+    try {
+      final result = await hiyoriChannel.invokeListMethod<Object?>(
+        'immersionStats',
+      );
+      immersionWeeks = ImmersionWeek.listFrom(result);
+      notifyListeners();
+    } on Exception {
+      // The note stays hidden.
+    }
+  }
+
+  /// Settings of the media scan as the native side reports them; null until loaded.
+  Map<Object?, Object?>? scanSettings;
+  bool scanning = false;
+  bool _scanAgain = false;
+
+  Future<void> loadScanSettings() async {
+    try {
+      scanSettings = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+        'scanSettings',
+      );
+      notifyListeners();
+    } on Exception {
+      // Hosts without the scanner keep the picker.
+    }
+  }
+
+  /// Runs a scan setting change ([method] with [arguments]) and scans with the result.
+  Future<void> changeScan(
+    String method, [
+    Map<String, Object?> arguments = const <String, Object?>{},
+  ]) async {
+    try {
+      final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+        method,
+        arguments,
+      );
+      if (result == null) return;
+      scanSettings = result;
+      notifyListeners();
+      await scanMedia();
+    } on PlatformException catch (error) {
+      showNotice(error.message ?? 'Pengaturan pemindaian gagal disimpan.');
+    }
+  }
+
+  /// Turns on Android's video library, asking for access first.
+  Future<void> setGalleryScan(bool enabled) async {
+    if (enabled) {
+      try {
+        final access = await hiyoriChannel.invokeMethod<String>(
+          'requestVideoAccess',
+        );
+        if (access == 'none') {
+          showNotice('Izin video belum diberikan.');
+          return;
+        }
+      } on PlatformException catch (error) {
+        showNotice(error.message ?? 'Izin video tidak dapat diminta.');
+        return;
+      }
+    }
+    await changeScan('saveScanSettings', {'gallery': enabled});
+  }
+
+  /// Looks for new videos and subtitles. [quiet] runs in the background after a start.
+  Future<void> scanMedia({bool quiet = false}) async {
+    if (scanning) {
+      _scanAgain = true;
+      return;
+    }
+    scanning = true;
+    if (!quiet) notifyListeners();
+    try {
+      Map<Object?, Object?>? result;
+      do {
+        _scanAgain = false;
+        result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+          'scanMedia',
+        );
+      } while (_scanAgain);
+      await refreshSources();
+      await loadScanSettings();
+      if (!quiet && result != null) {
+        notice =
+            '${result['videos']} video ditemukan · '
+            '${result['subtitles']} dengan subtitle.';
+      }
+    } on PlatformException catch (error) {
+      if (!quiet) notice = error.message ?? 'Pemindaian gagal.';
+    } on MissingPluginException {
+      // Hosts without the scanner keep the picker.
+    }
+    scanning = false;
+    notifyListeners();
+  }
+
+  /// Counts restores, so open setting editors reload what was replaced under them.
+  int restores = 0;
+
+  Future<void> exportBackup({
+    required bool includeKeys,
+    bool share = false,
+  }) async {
+    try {
+      final saved = await hiyoriChannel.invokeMethod<Object?>(
+        share ? 'shareBackup' : 'exportBackup',
+        {'includeKeys': includeKeys},
+      );
+      if (saved == true) showNotice('Cadangan disimpan.');
+    } on PlatformException catch (error) {
+      showNotice(error.message ?? 'Cadangan gagal dibuat.');
+    }
+  }
+
+  Future<void> importBackup() async {
+    try {
+      final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+        'importBackup',
+      );
+      if (result == null) return;
+      await bootstrap(again: true);
+      restores++;
+      showNotice(
+        '${result['cards']} kartu dan ${result['translations']} terjemahan dipulihkan.'
+        '${result['keysMissing'] == true ? ' Isi API key, lalu aktifkan lagi platform AI.' : ''}',
+      );
+    } on PlatformException catch (error) {
+      showNotice(error.message ?? 'Cadangan gagal dipulihkan.');
+    }
+  }
+
+  /// Takes over review progress from AnkiDroid. [quiet] runs never ask for permission.
+  Future<void> syncAnki({bool quiet = false}) async {
+    if (quiet && (!_bootstrapped || vocabulary.isEmpty)) return;
+    final arguments = <String, Object?>{'mapping': ankiMapping.toJson()};
+    try {
+      final result = quiet
+          ? await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+              'syncAnki',
+              arguments,
+            )
+          : await _askAnki('syncAnki', arguments);
+      if (result == null) return;
+      ankiStatus = AnkiStatus.fromName(result['status']?.toString());
+      final int changed = (result['changed'] as num?)?.toInt() ?? 0;
+      if (ankiStatus == AnkiStatus.ready) {
+        vocabulary = _vocabularyList(result['vocabulary']);
+      }
+      if (!quiet) {
+        notice = ankiStatus == AnkiStatus.ready
+            ? '$changed kata diperbarui dari Anki · '
+                  '${vocabularyCount(LearningState.known)} hafal.'
+            : ankiStatus.label;
+      }
+      notifyListeners();
+    } on PlatformException catch (error) {
+      if (!quiet) showNotice(error.message ?? 'AnkiDroid tidak menjawab.');
+    } on MissingPluginException {
+      // Hosts without the handler keep manual states.
+    }
   }
 
   Future<void> refreshSources() async {
@@ -893,8 +1113,9 @@ class AppState extends ChangeNotifier {
       ? cues[currentCueIndex]
       : null;
 
-  Future<void> bootstrap() async {
-    if (_bootstrapped) return;
+  /// [again] reloads everything after a restore, without reopening a shared video.
+  Future<void> bootstrap({bool again = false}) async {
+    if (_bootstrapped && !again) return;
     try {
       final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
         'bootstrap',
@@ -927,6 +1148,7 @@ class AppState extends ChangeNotifier {
         0.9,
       );
       furiganaVisible = map['furiganaVisible'] as bool? ?? true;
+      hideKnownReadings = map['hideKnownReadings'] as bool? ?? true;
       pitchVisible = map['pitchVisible'] as bool? ?? true;
       autoTranslate = map['autoTranslate'] != false;
       final display = map['subtitleDisplay'];
@@ -943,7 +1165,7 @@ class AppState extends ChangeNotifier {
       // on the event channel: `MainActivity` builds the bridge with the intent
       // URI before Dart is listening.
       final Object? external = map['externalVideo'];
-      if (external is Map<Object?, Object?>) {
+      if (external is Map<Object?, Object?> && !again) {
         _pendingExternalVideo = external;
       }
       try {
@@ -965,30 +1187,13 @@ class AppState extends ChangeNotifier {
     final Object? pending = _pendingExternalVideo;
     _pendingExternalVideo = null;
     if (pending != null) await applyExternalVideo(pending);
-  }
-
-  Future<void> openVideo() async {
-    try {
-      final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
-        'pickVideo',
-      );
-      // The native side persists the source *before* answering the picker, so a
-      // refresh here shows the new entry in "Media tersimpan" on the same frame —
-      // previously the list stayed "Belum ada media" until a full app restart.
-      await refreshSources();
-      if (result == null) return;
-      final source = LibrarySource.fromMap(result);
-      if (source == null) return;
-      await _applyOpenedSource(result, source);
-      destination = Destination.library;
-      await setFullscreenPlayer(true);
-    } on PlatformException catch (error) {
-      errorMessage = error.message ?? 'Gagal membuka video.';
-    }
-    notifyListeners();
+    unawaited(syncAnki(quiet: true));
+    await loadScanSettings();
+    if (scanSettings?['enabled'] == true) unawaited(scanMedia(quiet: true));
   }
 
   void _applySubtitlePayload(Map<Object?, Object?> result) {
+    _meter.newTrack();
     cueTranslations.clear();
     _explanations.clear();
     revealedCues.clear();
@@ -1629,6 +1834,7 @@ class AppState extends ChangeNotifier {
     double? rubyScale,
     bool? furigana,
     bool? pitch,
+    bool? hideKnown,
     bool quiet = false,
   }) async {
     final double nextFont = (fontScale ?? readerFontScale).clamp(0.85, 1.6);
@@ -1638,6 +1844,7 @@ class AppState extends ChangeNotifier {
     if (nextFont == readerFontScale &&
         nextRuby == this.rubyScale &&
         nextFurigana == furiganaVisible &&
+        (hideKnown ?? hideKnownReadings) == hideKnownReadings &&
         nextPitch == pitchVisible) {
       return;
     }
@@ -1645,6 +1852,7 @@ class AppState extends ChangeNotifier {
     this.rubyScale = nextRuby;
     furiganaVisible = nextFurigana;
     pitchVisible = nextPitch;
+    hideKnownReadings = hideKnown ?? hideKnownReadings;
     if (!quiet) notifyListeners();
     try {
       await hiyoriChannel.invokeMethod<void>('setReaderPreferences', {
@@ -1652,6 +1860,7 @@ class AppState extends ChangeNotifier {
         'rubyScale': this.rubyScale,
         'furiganaVisible': furiganaVisible,
         'pitchVisible': pitchVisible,
+        'hideKnown': hideKnownReadings,
       });
     } on PlatformException catch (error) {
       errorMessage = error.message ?? 'Gagal menyimpan preferensi baca.';
@@ -2289,12 +2498,16 @@ class AppState extends ChangeNotifier {
     });
   }
 
-  Future<void> persistPlaybackPosition(int positionMs) async {
+  Future<void> persistPlaybackPosition(
+    int positionMs, {
+    int durationMs = 0,
+  }) async {
     final uri = mediaUri;
     if (uri == null) return;
     await hiyoriChannel.invokeMethod<void>('savePlaybackPosition', {
       'uri': uri,
       'positionMs': positionMs,
+      if (durationMs > 0) 'durationMs': durationMs,
     });
   }
 
@@ -2476,14 +2689,21 @@ class _HiyoriAppState extends State<HiyoriApp> {
   final ThemeData _lightTheme = HiyoriTheme.light();
   final ThemeData _darkTheme = HiyoriTheme.dark();
 
+  /// Coming back from AnkiDroid usually means new reviews.
+  late final AppLifecycleListener _lifecycle = AppLifecycleListener(
+    onResume: () => unawaited(state.syncAnki(quiet: true)),
+  );
+
   @override
   void initState() {
     super.initState();
+    _lifecycle;
     state.bootstrap();
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     state.dispose();
     super.dispose();
   }
@@ -2750,33 +2970,18 @@ class RelinkPromptCard extends StatelessWidget {
   }
 }
 
-/// Primary entry points of the library: open a local video, or attach a
-/// subtitle track to the active one.
-class LibraryActions extends StatelessWidget {
-  const LibraryActions({super.key, required this.state});
-
-  final AppState state;
-
-  @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      spacing: HiyoriSpace.sm,
-      runSpacing: HiyoriSpace.sm,
-      children: [
-        FilledButton.icon(
-          onPressed: state.openVideo,
-          icon: const Icon(Icons.folder_open, size: 18),
-          label: const Text('Open video'),
-        ),
-        FilledButton.tonalIcon(
-          onPressed: state.openSubtitle,
-          icon: const Icon(Icons.subtitles, size: 18),
-          label: const Text('Load SRT/VTT/ASS'),
-        ),
-      ],
+/// Scan settings in a sheet; the only way videos enter the library from inside the app.
+Future<void> _showMediaScan(BuildContext context, AppState state) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => SingleChildScrollView(
+        padding: const EdgeInsets.all(HiyoriSpace.md),
+        child: MediaScanCard(state: state),
+      ),
     );
-  }
-}
 
 class LanguageSelector extends StatelessWidget {
   const LanguageSelector({super.key, required this.state});

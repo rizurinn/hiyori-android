@@ -6,6 +6,11 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import java.io.File
 import dev.rizurinn.hiyori.data.AjattCatalog
+import dev.rizurinn.hiyori.data.ImmersionStats
+import dev.rizurinn.hiyori.data.backup.HiyoriBackup
+import dev.rizurinn.hiyori.data.scan.MediaScanner
+import dev.rizurinn.hiyori.data.scan.ScanLibrary
+import dev.rizurinn.hiyori.data.scan.ScannedVideo
 import dev.rizurinn.hiyori.data.BoundedTextReader
 import dev.rizurinn.hiyori.data.CardExport
 import dev.rizurinn.hiyori.data.anki.AnkiDroidApi
@@ -58,6 +63,7 @@ class HiyoriNativeBridge(
             activity.applicationContext,
         ) { store.rawLegacyCardsJson() }.also { vocabularyStore = it }
     private val anki = AnkiDroidApi(activity.applicationContext)
+    private val scanner = MediaScanner(activity.applicationContext, store)
     private val io = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "hiyori-dictionary-io").apply { isDaemon = true }
     }
@@ -69,6 +75,8 @@ class HiyoriNativeBridge(
     private var pendingResult: MethodChannel.Result? = null
     private var pendingAction: PendingAction? = null
     private var pendingAnkiPermission: MethodChannel.Result? = null
+    private var pendingVideoPermission: MethodChannel.Result? = null
+    private var pendingBackupKeys = false
     private var pendingExportText: String? = null
     private var externalVideoUri: Uri? = initialVideoUri
     private var pendingSubtitleLanguage: StudyLanguage = store.loadLanguage()
@@ -95,10 +103,6 @@ class HiyoriNativeBridge(
                     // Load the index now so the first subtitle search does not wait for it.
                     if (store.subtitleSourceEnabled("ajatt")) catalogIo.execute { runCatching { ajatt.refresh() } }
                     onIo(result) { bootstrapPayload() }
-                }
-                "pickVideo" -> {
-                    pendingRelinkUri = null
-                    launchOpenDocument(PendingAction.VIDEO, arrayOf("video/*"), result)
                 }
                 "pickSubtitle" -> {
                     pendingSubtitleLanguage = call.language()
@@ -340,7 +344,98 @@ class HiyoriNativeBridge(
                 "ankiExport" -> onIo(result) {
                     exportToAnki(call)
                 }
+                "syncAnki" -> onIo(result, catalogIo) {
+                    val status = ankiStatusName()
+                    if (status != "ready") return@onIo mapOf("status" to status)
+                    val states = anki.progress(mappingFrom(call.argument<String>("mapping")))
+                    // The cards belong to the dictionary thread; AnkiDroid may take a while to answer.
+                    io.submit(
+                        java.util.concurrent.Callable {
+                            mapOf(
+                                "status" to status,
+                                "changed" to vocabulary.applyReviews(states),
+                                "vocabulary" to vocabularyList(),
+                            )
+                        },
+                    ).get()
+                }
+                "recordActivity" -> onIo(result) {
+                    vocabulary.addActivity(
+                        java.time.LocalDate.now(),
+                        call.long("watchMs").coerceAtLeast(0L),
+                        call.long("lines").toInt().coerceAtLeast(0),
+                    )
+                    null
+                }
+                "immersionStats" -> onIo(result) {
+                    ImmersionStats.days(vocabulary.activity(), vocabulary.list().map { it.createdAt }, java.time.LocalDate.now())
+                        .map { mapOf("date" to it.date.toString(), "watchMs" to it.watchMs, "lines" to it.lines, "words" to it.words) }
+                }
+                "exportBackup" -> {
+                    pendingBackupKeys = call.bool("includeKeys")
+                    launchCreateDocument(PendingAction.EXPORT_BACKUP, "application/zip", backupName(), result)
+                }
+                "shareBackup" -> onIo(result) {
+                    val directory = File(activity.cacheDir, "backup").apply { deleteRecursively(); mkdirs() }
+                    val file = File(directory, backupName())
+                    file.outputStream().use { backup().write(it, call.bool("includeKeys")) }
+                    val uri = mediaUri(file) ?: error("Cadangan tidak dapat dibagikan.")
+                    val share = Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    activity.runOnUiThread { activity.startActivity(Intent.createChooser(share, "Bagikan cadangan Hiyori")) }
+                    null
+                }
+                "importBackup" -> launchOpenDocument(
+                    PendingAction.IMPORT_BACKUP,
+                    arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"),
+                    result,
+                )
+                "scanSettings" -> onIo(result, catalogIo) { scanPayload() }
+                "saveScanSettings" -> onIo(result, catalogIo) {
+                    val settings = store.loadScanSettings()
+                    store.saveScanSettings(
+                        settings.copy(
+                            gallery = call.argument<Boolean>("gallery") ?: settings.gallery,
+                            minDurationMs = call.argument<Number>("minDurationMs")?.toLong() ?: settings.minDurationMs,
+                            keywords = call.argument<List<*>>("keywords")?.map { it.toString() } ?: settings.keywords,
+                            folders = settings.folders - call.string("removeFolder"),
+                            excludedFolders = settings.excludedFolders - call.string("removeExcluded"),
+                        ),
+                    )
+                    if (call.bool("showHidden")) store.saveHiddenVideos(emptySet())
+                    scanPayload()
+                }
+                "pickScanFolder" -> {
+                    val action = if (call.bool("exclude")) PendingAction.EXCLUDE_FOLDER else PendingAction.SCAN_FOLDER
+                    if (reservePicker(action, result)) {
+                        activity.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQUEST_DOCUMENT)
+                    }
+                }
+                "requestVideoAccess" -> if (scanner.galleryAccess() == "full" || pendingVideoPermission != null) {
+                    result.success(scanner.galleryAccess())
+                } else {
+                    pendingVideoPermission = result
+                    activity.requestPermissions(scanner.videoPermissions().toTypedArray(), REQUEST_VIDEO_PERMISSION)
+                }
+                "openAllFilesAccess" -> {
+                    val own = Intent(
+                        android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:${activity.packageName}"),
+                    )
+                    runCatching { activity.startActivity(own) }.recoverCatching {
+                        activity.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    }.getOrThrow()
+                    result.success(null)
+                }
+                "scanMedia" -> onIo(result, catalogIo) {
+                    val relinks = scanner.scan(store.loadSources())
+                    // Library entries are written on the UI thread everywhere else too.
+                    activity.runOnUiThread { relinks.forEach { (from, video) -> store.moveSource(from, video.uri, video.name) } }
+                    val videos = scanner.videos()
+                    mapOf("videos" to videos.size, "subtitles" to videos.count { it.subtitleUri != null })
+                }
                 "setReaderPreferences" -> {
+                    call.argument<Boolean>("hideKnown")?.let(store::saveHideKnownReadings)
                     call.argument<Number>("fontScale")?.toFloat()?.let(store::saveReaderFontScale)
                     call.argument<Number>("rubyScale")?.toFloat()?.let(store::saveRubyScale)
                     call.argument<Boolean>("furiganaVisible")?.let(store::saveFuriganaVisible)
@@ -397,11 +492,10 @@ class HiyoriNativeBridge(
                 }
                 "removeSource" -> {
                     store.removeSource(call.string("uri"))
-                    result.success(mapOf("sources" to store.loadSources().map(MediaSource::toPayload)))
+                    scanner.hide(call.string("uri"))
+                    result.success(mapOf("sources" to libraryPayload()))
                 }
-                "refreshSources" -> result.success(
-                    mapOf("sources" to store.loadSources().map(MediaSource::toPayload)),
-                )
+                "refreshSources" -> result.success(mapOf("sources" to libraryPayload()))
                 "shareCard" -> {
                     shareCard(call.toMiningCard())
                     result.success(null)
@@ -509,8 +603,93 @@ class HiyoriNativeBridge(
             "subtitleDisplay" to store.loadSubtitleDisplay(),
             "ankiMapping" to store.loadAnkiMappingJson(),
             "ankiStatus" to ankiStatusName(),
-            "sources" to store.loadSources().map(MediaSource::toPayload),
+            "hideKnownReadings" to store.loadHideKnownReadings(),
+            "sources" to libraryPayload(),
             "externalVideo" to externalVideoUri?.let(::videoPayload),
+        )
+    }
+
+    /** Opened videos first, then scanned ones that were never opened, folder by folder. */
+    private fun libraryPayload(): List<Map<String, Any?>> {
+        val opened = store.loadSources()
+        val scanned = scanner.videos()
+        val found = scanned.associateBy { it.uri }
+        val known = opened.mapTo(HashSet()) { it.uri }
+        return opened.map { source ->
+            val video = found[source.uri] ?: return@map source.toPayload()
+            source.copy(
+                subtitleName = if (source.hasSubtitle) source.subtitleName else video.subtitleName,
+                durationMs = if (source.durationMs > 0L) source.durationMs else video.durationMs,
+            ).toPayload() + ("folder" to video.folder)
+        } + scanned.filter { it.uri !in known }.map { video ->
+            MediaSource(
+                uri = video.uri,
+                title = video.name,
+                subtitleName = video.subtitleName,
+                positionMs = store.loadPlaybackPosition(Uri.parse(video.uri)),
+                durationMs = video.durationMs,
+            ).toPayload() + ("folder" to video.folder)
+        }
+    }
+
+    private fun scanPayload(): Map<String, Any?> {
+        val settings = store.loadScanSettings()
+        val granted = activity.contentResolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri.toString() }
+        return mapOf(
+            "enabled" to settings.enabled,
+            "gallery" to settings.gallery,
+            "minDurationMs" to settings.minDurationMs,
+            "keywords" to settings.keywords,
+            "folders" to settings.folders.map {
+                mapOf("uri" to it, "label" to treePath(Uri.parse(it)), "readable" to (it in granted))
+            },
+            "excludedFolders" to settings.excludedFolders,
+            "galleryAccess" to scanner.galleryAccess(),
+            "allFiles" to scanner.hasAllFiles(),
+            "hidden" to store.loadHiddenVideos().size,
+            "videos" to scanner.videos().size,
+        )
+    }
+
+    private fun treePath(tree: Uri): String =
+        ScanLibrary.normalizePath(android.provider.DocumentsContract.getTreeDocumentId(tree))
+
+    private fun addScanFolder(uri: Uri, exclude: Boolean): Map<String, Any?> {
+        val settings = store.loadScanSettings()
+        if (exclude) {
+            store.saveScanSettings(settings.copy(excludedFolders = (settings.excludedFolders + treePath(uri)).distinct()))
+        } else {
+            activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            store.saveScanSettings(settings.copy(folders = (settings.folders + uri.toString()).distinct()))
+        }
+        return scanPayload()
+    }
+
+    private fun backup() =
+        HiyoriBackup(store, vocabulary, aiCache, File(activity.filesDir, SUBTITLES_DIR))
+
+    private fun backupName() = "hiyori-cadangan-${java.time.LocalDate.now()}.zip"
+
+    private fun exportBackup(uri: Uri): Boolean {
+        try {
+            (activity.contentResolver.openOutputStream(uri, "wt") ?: error("Lokasi ekspor tidak dapat ditulis."))
+                .use { backup().write(it, pendingBackupKeys) }
+        } catch (error: Exception) {
+            // Half a backup looks like a whole one in a file manager.
+            runCatching { android.provider.DocumentsContract.deleteDocument(activity.contentResolver, uri) }
+            throw error
+        }
+        return true
+    }
+
+    private fun importBackup(uri: Uri): Map<String, Any?> {
+        val restored = backup().restore {
+            activity.contentResolver.openInputStream(uri) ?: error("Cadangan tidak dapat dibaca.")
+        }
+        return mapOf(
+            "cards" to restored.cards,
+            "translations" to restored.translations,
+            "keysMissing" to restored.keysMissing,
         )
     }
 
@@ -566,6 +745,18 @@ class HiyoriNativeBridge(
         }
         if (action == PendingAction.IMPORT_DICTIONARY) {
             importDictionary(uri, result)
+            return true
+        }
+        if (action == PendingAction.SCAN_FOLDER || action == PendingAction.EXCLUDE_FOLDER) {
+            onIo(result, catalogIo) { addScanFolder(uri, exclude = action == PendingAction.EXCLUDE_FOLDER) }
+            return true
+        }
+        if (action == PendingAction.EXPORT_BACKUP) {
+            onIo(result) { exportBackup(uri) }
+            return true
+        }
+        if (action == PendingAction.IMPORT_BACKUP) {
+            onIo(result) { importBackup(uri) }
             return true
         }
         if (action == PendingAction.EXPORT_VOCAB) {
@@ -634,12 +825,13 @@ class HiyoriNativeBridge(
                         data?.flags ?: Intent.FLAG_GRANT_READ_URI_PERMISSION,
                         write = false,
                     )
+                    val title = videoPayload(uri)["title"] as? String ?: ""
+                    // A relink moves the dead entry to the new file, with its subtitle and position.
+                    val replaced = pendingRelinkUri.also { pendingRelinkUri = null }?.takeIf { it != uri.toString() }
+                    replaced?.let { store.moveSource(it, uri.toString(), title) }
+                    store.recordSource(uri, title)
                     val payload = videoPayload(uri)
-                    store.recordSource(uri, payload["title"] as? String ?: "")
-                    // A relink replaces the dead entry instead of leaving a second dead row behind.
-                    val replaced = pendingRelinkUri.also { pendingRelinkUri = null }
-                    if (replaced != null && replaced != uri.toString()) {
-                        store.removeSource(replaced)
+                    if (replaced != null) {
                         payload + ("replacedUri" to replaced)
                     } else {
                         payload
@@ -649,6 +841,10 @@ class HiyoriNativeBridge(
                 PendingAction.IMPORT_CARDS,
                 PendingAction.EXPORT_JSON,
                 PendingAction.EXPORT_SUBTITLE,
+                PendingAction.EXPORT_BACKUP,
+                PendingAction.IMPORT_BACKUP,
+                PendingAction.SCAN_FOLDER,
+                PendingAction.EXCLUDE_FOLDER,
                 PendingAction.EXPORT_CSV -> error("handled before")
                 PendingAction.IMPORT_DICTIONARY -> error("handled before")
                 PendingAction.EXPORT_VOCAB -> exportVocabulary(uri)
@@ -716,12 +912,18 @@ class HiyoriNativeBridge(
     private fun openSource(uri: Uri, result: MethodChannel.Result) {
         io.execute {
             val saved = store.loadSource(uri.toString())
+            val scanned = scanner.find(uri.toString())
             val readable = canRead(uri)
+            val subtitle = if (readable && saved?.hasSubtitle != true) scanned?.let(::siblingSubtitle) else null
             activity.runOnUiThread {
                 if (readable) {
-                    val payload = videoPayload(uri)
-                    if (saved != null) store.recordSource(uri, payload["title"] as? String ?: "")
-                    result.success(payload)
+                    if (saved != null || scanned != null) {
+                        store.recordSource(uri, videoPayload(uri)["title"] as? String ?: "")
+                    }
+                    if (subtitle != null) {
+                        store.recordSourceSubtitle(uri, scanned?.subtitleName, scanned?.subtitleUri, subtitle.absolutePath)
+                    }
+                    result.success(videoPayload(uri))
                 } else {
                     result.error(
                         "SOURCE_UNREADABLE",
@@ -736,6 +938,15 @@ class HiyoriNativeBridge(
                 }
             }
         }
+    }
+
+    /** The subtitle found beside a scanned video, copied like a picked one; null when it has no usable dialogue. */
+    private fun siblingSubtitle(video: ScannedVideo): File? {
+        val uri = Uri.parse(video.subtitleUri ?: return null)
+        return runCatching {
+            subtitlePayload(uri, store.loadLanguage())
+            copySubtitleToDurable(video.uri, uri, video.subtitleName ?: "subtitle")
+        }.getOrNull()
     }
 
     private fun canRead(uri: Uri): Boolean = runCatching {
@@ -1121,8 +1332,12 @@ class HiyoriNativeBridge(
      * frame skips the image field, and without AnkiDroid the caller still gets
      * the TSV fallback with the same text fields.
      */
-    /** Android's answer to the AnkiDroid permission dialog. */
+    /** Android's answer to the AnkiDroid or video permission dialog. */
     fun onRequestPermissionsResult(requestCode: Int) {
+        if (requestCode == REQUEST_VIDEO_PERMISSION) {
+            pendingVideoPermission?.success(scanner.galleryAccess())
+            pendingVideoPermission = null
+        }
         if (requestCode != AnkiDroidApi.REQUEST_CODE) return
         pendingAnkiPermission?.success(ankiStatusName())
         pendingAnkiPermission = null
@@ -1309,6 +1524,10 @@ class HiyoriNativeBridge(
         IMPORT_DICTIONARY,
         EXPORT_VOCAB,
         IMPORT_VOCAB,
+        EXPORT_BACKUP,
+        IMPORT_BACKUP,
+        SCAN_FOLDER,
+        EXCLUDE_FOLDER,
     }
 
     private enum class CardFormat { JSON, CSV }
@@ -1317,6 +1536,7 @@ class HiyoriNativeBridge(
         const val CHANNEL = "dev.rizurinn.hiyori/app"
         const val SUBTITLES_DIR = "subtitles"
         const val REQUEST_DOCUMENT = 7012
+        const val REQUEST_VIDEO_PERMISSION = 7014
         const val MAX_SUBTITLE_CHARS = 5_000_000
         const val MAX_CARD_FILE_CHARS = 10_000_000
     }

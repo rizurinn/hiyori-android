@@ -18,6 +18,16 @@ object LearningState {
     }
 
     fun clamp(state: Int): Int = state.coerceIn(NEW, KNOWN)
+
+    /**
+     * The state after AnkiDroid reports [anki], where [lastAnki] is what it reported before. Progress in
+     * Anki raises the word and a lapse lowers it again, but a state the learner chose by hand stays.
+     */
+    fun afterReview(current: Int, lastAnki: Int, anki: Int): Int = when {
+        anki > lastAnki -> maxOf(current, anki)
+        anki < lastAnki && current == lastAnki -> anki
+        else -> current
+    }
 }
 
 /**

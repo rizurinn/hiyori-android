@@ -115,17 +115,24 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           )),
       () => const SizedBox(height: 12),
+      () => _RetainedEditor(child: MediaScanCard(state: state)),
+      () => const SizedBox(height: 12),
+      () => _RetainedEditor(child: BackupCard(state: state)),
+      () => const SizedBox(height: 12),
       () => card(LanguageSelector(state: state)),
       () => const SizedBox(height: 12),
       () => _RetainedEditor(child: SubtitleSourcesCard(state: state)),
       () => const SizedBox(height: 12),
       () => _RetainedEditor(child: AiSettingsCard(state: state)),
     ];
-    return ListView.builder(
-      key: const Key('settings-list'),
-      padding: const EdgeInsets.all(20),
-      itemCount: sections.length,
-      itemBuilder: (BuildContext context, int index) => sections[index](),
+    return KeyedSubtree(
+      key: ValueKey<int>(state.restores),
+      child: ListView.builder(
+        key: const Key('settings-list'),
+        padding: const EdgeInsets.all(20),
+        itemCount: sections.length,
+        itemBuilder: (BuildContext context, int index) => sections[index](),
+      ),
     );
   }
 }
@@ -369,6 +376,17 @@ class _ReaderSectionState extends State<_ReaderSection> {
             value: state.furiganaVisible,
             onChanged: (bool value) =>
                 state.setReaderPreferences(furigana: value),
+          ),
+          SwitchListTile(
+            key: const Key('reader-known-toggle'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Sembunyikan bacaan kata hafal'),
+            subtitle: const Text(
+              'Kata berstatus Hafal tampil tanpa furigana dan romaji. Ketuk kata untuk melihat bacaannya.',
+            ),
+            value: state.hideKnownReadings,
+            onChanged: (bool value) =>
+                state.setReaderPreferences(hideKnown: value),
           ),
           SwitchListTile(
             key: const Key('reader-pitch-toggle'),

@@ -23,6 +23,7 @@ class DictionaryPanel extends StatelessWidget {
     this.downloadProgress,
     this.onClose,
     this.showFurigana = true,
+    this.known = false,
     this.showPitch = true,
     this.aiSection,
   });
@@ -37,6 +38,9 @@ class DictionaryPanel extends StatelessWidget {
   final double? downloadProgress;
   final VoidCallback? onClose;
   final bool showFurigana;
+
+  /// The word is marked "Hafal", by hand or by its reviews in AnkiDroid.
+  final bool known;
 
   /// Settings › pitch accent display: hides the pill and mora diagram.
   final bool showPitch;
@@ -154,6 +158,7 @@ class DictionaryPanel extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.end,
             spacing: HiyoriSpace.xxs,
             children: <Widget>[
+              if (known) const HiyoriStatusBadge(label: 'Hafal', status: HiyoriStatus.ready),
               if (!result.isEmpty) _FrequencyBadge(rank: result.frequencyRank),
               HiyoriStatusBadge(label: _posLabel(result.partOfSpeech), status: HiyoriStatus.neutral),
               if (result.baseForm.isNotEmpty && result.baseForm != result.surface)

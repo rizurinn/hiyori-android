@@ -691,6 +691,8 @@ class _ReadingWord extends StatelessWidget {
         ? 'e'
         : kanaToRomaji(reading);
     final combined = mode == TranscriptReadingMode.furigana;
+    // The empty line stays, so words around a known one do not jump.
+    final hidden = combined && state.hideKnownReadings && state.isKnown(token);
     final runs = combined && token.ruby.isNotEmpty
         ? token.ruby
         : [
@@ -724,7 +726,7 @@ class _ReadingWord extends StatelessWidget {
                         if ((combined && state.furiganaVisible) ||
                             mode == TranscriptReadingMode.kana)
                           Text(
-                            run.reading,
+                            hidden ? '' : run.reading,
                             style: TextStyle(
                               color: active ? color : palette.textMuted,
                               fontSize: size * state.rubyScale,
@@ -746,7 +748,7 @@ class _ReadingWord extends StatelessWidget {
               ),
               if (mode != TranscriptReadingMode.kana)
                 Text(
-                  romaji,
+                  hidden ? '' : romaji,
                   style: TextStyle(
                     color: palette.textMuted,
                     fontSize: size * 0.64,

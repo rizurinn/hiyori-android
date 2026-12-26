@@ -3,7 +3,9 @@ package dev.rizurinn.hiyori.data.vocabulary
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import dev.rizurinn.hiyori.data.ActivityDay
 import java.io.File
+import java.time.LocalDate
 
 /**
  * Durable mined-vocabulary store in `noBackupFilesDir`.
@@ -51,7 +53,18 @@ class VocabularyStore(
             )
             """.trimIndent(),
         )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS activity (day TEXT PRIMARY KEY, watch_ms INTEGER NOT NULL, lines INTEGER NOT NULL)",
+        )
+        addColumn("ai_translation TEXT NOT NULL DEFAULT ''")
+        addColumn("anki_state INTEGER NOT NULL DEFAULT 0")
         migrateLegacyOnce()
+    }
+
+    private fun addColumn(definition: String) {
+        val name = definition.substringBefore(' ')
+        val exists = db.rawQuery("SELECT * FROM vocabulary LIMIT 0", null).use { it.getColumnIndex(name) >= 0 }
+        if (!exists) db.execSQL("ALTER TABLE vocabulary ADD COLUMN $definition")
     }
 
     fun list(): List<VocabularyRecord> {
@@ -78,6 +91,7 @@ class VocabularyStore(
             put("learning_state", LearningState.clamp(record.learningState))
             put("created_at", createdAt)
             put("updated_at", now)
+            put("ai_translation", record.aiTranslation)
         }
         val id = when {
             record.id > 0 && exists(record.id) -> {
@@ -91,6 +105,8 @@ class VocabularyStore(
                 val existing = findId(record.expression, record.sentence, record.language)
                 if (existing > 0) {
                     values.remove("created_at")
+                    // Mining a known word again must not make it new.
+                    values.remove("learning_state")
                     db.update("vocabulary", values, "id = ?", arrayOf(existing.toString()))
                     existing
                 } else {
@@ -126,6 +142,63 @@ class VocabularyStore(
             db.endTransaction()
         }
         return count()
+    }
+
+    /** Backup restore: cards already here keep their own state. Returns how many were new. */
+    fun addMissing(records: List<VocabularyRecord>): Int {
+        val before = count()
+        db.beginTransaction()
+        try {
+            records.forEach { if (findId(it.expression, it.sentence, it.language) < 0) upsert(it.copy(id = 0)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return count() - before
+    }
+
+    /** Applies study progress per word; words AnkiDroid does not mention stay as they are. */
+    fun applyReviews(states: Map<String, Int>): Int {
+        var changed = 0
+        db.beginTransaction()
+        try {
+            val rows = db.rawQuery("SELECT id, expression, learning_state, anki_state FROM vocabulary", null).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        states[cursor.getString(1)]?.let { add(listOf(cursor.getLong(0), cursor.getLong(2), cursor.getLong(3), it.toLong())) }
+                    }
+                }
+            }
+            for ((id, current, last, anki) in rows) {
+                if (anki == last) continue
+                val state = LearningState.afterReview(current.toInt(), last.toInt(), anki.toInt())
+                if (state != current.toInt()) changed++
+                db.execSQL("UPDATE vocabulary SET learning_state = ?, anki_state = ? WHERE id = ?", arrayOf(state, anki, id))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return changed
+    }
+
+    fun addActivity(day: LocalDate, watchMs: Long, lines: Int) = db.execSQL(
+        "INSERT INTO activity(day, watch_ms, lines) VALUES (?, ?, ?) " +
+            "ON CONFLICT(day) DO UPDATE SET watch_ms = watch_ms + excluded.watch_ms, lines = lines + excluded.lines",
+        arrayOf(day.toString(), watchMs, lines),
+    )
+
+    /** Backup restore: the larger count of each day wins, so restoring twice does not double it. */
+    fun mergeActivity(days: List<ActivityDay>) = days.forEach {
+        db.execSQL(
+            "INSERT INTO activity(day, watch_ms, lines) VALUES (?, ?, ?) " +
+                "ON CONFLICT(day) DO UPDATE SET watch_ms = MAX(watch_ms, excluded.watch_ms), lines = MAX(lines, excluded.lines)",
+            arrayOf(it.day.toString(), it.watchMs, it.lines),
+        )
+    }
+
+    fun activity(): List<ActivityDay> = db.rawQuery("SELECT day, watch_ms, lines FROM activity ORDER BY day", null).use {
+        buildList { while (it.moveToNext()) add(ActivityDay(LocalDate.parse(it.getString(0)), it.getLong(1), it.getInt(2))) }
     }
 
     fun count(): Int = db.rawQuery("SELECT COUNT(*) FROM vocabulary", null).use { cursor ->
@@ -190,5 +263,6 @@ class VocabularyStore(
         learningState = getInt(getColumnIndexOrThrow("learning_state")),
         createdAt = getLong(getColumnIndexOrThrow("created_at")),
         updatedAt = getLong(getColumnIndexOrThrow("updated_at")),
+        aiTranslation = getString(getColumnIndexOrThrow("ai_translation")),
     )
 }

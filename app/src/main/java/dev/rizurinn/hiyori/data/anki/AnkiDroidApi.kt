@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
+import dev.rizurinn.hiyori.data.vocabulary.LearningState
 import dev.rizurinn.hiyori.data.vocabulary.VocabularyRecord
 
 /**
@@ -86,6 +87,27 @@ class AnkiDroidApi(private val context: Context) {
         val selection = "mid=${target.model.id} and csum=${AnkiNoteBuilder.checksum(values[0])}"
         return rows(NOTES_V2_URI, arrayOf("_id", "flds"), selection) { Note(long("_id"), text("flds").split(SEPARATOR)) }
             .firstOrNull { it.fields[0] == values[0] && (sentence < 0 || it.fields.getOrNull(sentence) == values[sentence]) }
+    }
+
+    /**
+     * Study progress of every word on Hiyori's cards, from Anki's own search. A card with an interval of
+     * 21 days or more is what Anki calls mature: answered right often enough to count as known.
+     */
+    fun progress(mapping: AnkiFieldMapping): Map<String, Int> {
+        val states = HashMap<String, Int>()
+        for (model in models()) {
+            val word = listOfNotNull(
+                mapping.headerFor(AnkiField.WORD).takeIf { model.name == mapping.noteType },
+                AnkiField.WORD.defaultHeader.takeIf { model.name == AnkiFieldMapping.DEFAULT_NOTE_TYPE },
+            ).map(model.fields::indexOf).firstOrNull { it >= 0 } ?: continue
+            for ((search, state) in PROGRESS) {
+                rows(NOTES_URI, arrayOf("flds"), "mid:${model.id} $search") { text("flds") }.forEach { fields ->
+                    val expression = AnkiNoteBuilder.plainText(fields.split(SEPARATOR).getOrElse(word) { "" })
+                    if (expression.isNotEmpty()) states.merge(expression, state, ::maxOf)
+                }
+            }
+        }
+        return states
     }
 
     /** True when the note type has an audio or picture field that [note] left empty. */
@@ -173,6 +195,10 @@ class AnkiDroidApi(private val context: Context) {
         private val NOTES_URI: Uri = Uri.parse("content://$AUTHORITY/notes")
         private val NOTES_V2_URI: Uri = Uri.parse("content://$AUTHORITY/notes_v2")
         private val MEDIA_URI: Uri = Uri.parse("content://$AUTHORITY/media")
+        private val PROGRESS = listOf(
+            "(is:learn or is:review)" to LearningState.LEARNING,
+            "prop:ivl>=21" to LearningState.KNOWN,
+        )
         private const val SEPARATOR = "\u001f"
         const val REQUEST_CODE = 7013
     }

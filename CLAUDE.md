@@ -37,7 +37,7 @@ Do NOT discard working infrastructure built up through Milestone 6. Reuse and re
 **Official platform support: Android 12 through Android 16 (API 31–36).**
 `app/build.gradle.kts`: `minSdk = 31`, `targetSdk = 36`, `compileSdk = 36` (local toolchain: `platforms/android-36`).
 Consequences, enforced since Phase 7:
-- No `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE`: all media access is SAF (`ACTION_OPEN_DOCUMENT`) or MediaStore.
+- Opening a video or a folder needs no storage permission (SAF). The optional media scan (alpha10) may ask for `READ_MEDIA_VIDEO` (`READ_EXTERNAL_STORAGE` up to API 32) and `MANAGE_EXTERNAL_STORAGE`; every other feature must keep working without them.
 - No `Build.VERSION.SDK_INT` version branches for pre-12 behaviour; immersive mode uses `WindowInsetsController`, and PiP uses the API 31+ auto-enter params (`setAutoEnterEnabled` / `setSeamlessResizeEnabled`) instead of `onUserLeaveHint`.
 - Cleartext HTTP is permitted via `network_security_config.xml` so user-configured endpoints (e.g. `http://<host>:<port>/v1`, local Ollama) work on Android 15/16.
 </platform_window>

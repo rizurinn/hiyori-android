@@ -2,8 +2,11 @@ package dev.rizurinn.hiyori.data
 
 import android.content.Context
 import android.net.Uri
+import dev.rizurinn.hiyori.data.backup.SettingsBackup
+import dev.rizurinn.hiyori.data.scan.ScanSettings
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /** Small local-first store for the alpha. It keeps settings, cards, and playback
  * positions without introducing a migration-sensitive database before the models settle.
@@ -126,6 +129,43 @@ class LocalStore(context: Context) {
         preferences.edit().putBoolean(KEY_PITCH_VISIBLE, visible).apply()
     }
 
+    /** Words marked known show no reading aids in the transcript. */
+    fun loadHideKnownReadings(): Boolean = preferences.getBoolean("hide_known_readings", true)
+
+    fun saveHideKnownReadings(enabled: Boolean) {
+        preferences.edit().putBoolean("hide_known_readings", enabled).apply()
+    }
+
+    fun loadScanSettings(): ScanSettings = ScanSettings.fromJson(preferences.getString("scan_settings", null))
+
+    fun saveScanSettings(settings: ScanSettings) {
+        preferences.edit().putString("scan_settings", settings.toJson()).apply()
+    }
+
+    /** Paths of scanned videos the learner took out of the library. */
+    fun loadHiddenVideos(): Set<String> = preferences.getStringSet("scan_hidden", null).orEmpty()
+
+    fun saveHiddenVideos(paths: Set<String>) {
+        preferences.edit().putStringSet("scan_hidden", paths).apply()
+    }
+
+    fun exportSettings(includeKeys: Boolean): JSONObject =
+        SettingsBackup.encode(preferences.all, loadAiProfiles(), includeKeys)
+
+    /** Returns true when a restored AI platform still needs its API key. */
+    fun importSettings(json: JSONObject, subtitles: File): Boolean {
+        val values = SettingsBackup.decode(json, preferences.all, loadAiProfiles(), subtitles)
+        preferences.edit().apply {
+            for ((key, value) in values) when (value) {
+                is Boolean -> putBoolean(key, value)
+                is Long -> putLong(key, value)
+                is Float -> putFloat(key, value)
+                is String -> putString(key, value)
+            }
+        }.apply()
+        return loadAiProfiles().any { it.model.isNotBlank() && !it.isConfigured }
+    }
+
     fun loadThemeMode(): String = preferences.getString(KEY_THEME_MODE, "system").orEmpty()
 
     fun saveThemeMode(mode: String) {
@@ -196,6 +236,13 @@ class LocalStore(context: Context) {
                 subtitlePath = subtitlePath,
             ),
         )
+    }
+
+    /** The same video at another address: position and subtitle move along. */
+    fun moveSource(from: String, to: String, title: String) {
+        val position = loadPlaybackPosition(Uri.parse(from))
+        if (position > 0L && loadPlaybackPosition(Uri.parse(to)) == 0L) savePlaybackPosition(Uri.parse(to), position)
+        saveSources(MediaSourceStore.move(loadSources(), from, to, title))
     }
 
     fun removeSource(uri: String) {

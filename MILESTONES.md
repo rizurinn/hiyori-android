@@ -31,6 +31,8 @@
 | **alpha07** | AnkiDroid export rewritten against the real provider | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 | **alpha08** | Card media, whole captions, floating landscape controls, bilingual subtitles | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 | **alpha09** | One-tap controls, seek animation, no lock or skip buttons, always opens in portrait | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
+| **alpha10** | Weekly study note, zip backup, review progress from AnkiDroid, media scan | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built with a new key |
+| **alpha11** | Library fed by the scan only, study charts | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 
 ## Phase 1: Audit, Asset Slimming & Docs Reset
 - [x] Rewrite `CLAUDE.md` for the v2.0 video-player-first / hybrid online-offline architecture (done in `0b8e2d8`).
@@ -133,6 +135,29 @@ Driven by real-device QA on the Galaxy A05s (Android 15): portrait-first study l
 # v2.0 Execution Log
 
 > One entry per verified task. Quote the exact command and its result, or label the result `Not verified:`.
+
+### [2026-12-26] — 0.7.0-alpha11 · Scan-only library, study charts
+
+- [x] User feedback: with the scan, picking files one by one is no longer needed. `Open video`, `Load SRT/VTT/ASS` and the `Sumber aktif` card are gone from Library, `pickVideo` with them. Relinking a lost video and `Impor lokal` in the player stay for files the scan cannot match.
+- [x] User feedback: the study note is a card with three figures and a week preview. A tap opens charts for watch time, lines and words; tapping a week shows its days, tapping a day shows its value.
+- Checked on the emulator with sample activity in the dark and light theme; signed alpha11 updated over signed alpha10 with its data, then empty library, folder choice, scan and opening a video.
+- Gate: `flutter analyze` — `No issues found!`; `flutter test` — `+243: All tests passed!`; `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` on JDK 21 — `BUILD SUCCESSFUL`, JVM 194 passed / 7 skipped / 0 failed, lint 0 errors / 68 warnings; wiring 4 passed. Signed release versionCode 17, 78843858 bytes, SHA-256 `b4d1bf4d7872a17142cabfd252488c52a25ad6dff7ab81fba6c2db51a8f558c9`, same certificate as alpha10.
+- [ ] Not verified: a physical phone.
+- Android's folder picker refuses the storage root and the top of Download; videos lying there need the gallery switch.
+
+### [2026-12-26] — 0.7.0-alpha10 · Study note, backup, Anki progress, media scan
+
+- [x] Library shows one line for this week (active watch time, lines played, words saved); a tap lists eight weeks. Time counts only while the picture moves.
+- [x] One `.zip` backup, saved or shared, with API keys only on request. The whole archive is checked before anything is written. Restoring adds and never deletes; a lost video is linked again by the scan with its position and subtitle.
+- [x] Review progress comes back from AnkiDroid through Anki's own search: `prop:ivl>=21` is Hafal, `is:learn or is:review` is Belajar. Runs at start, on return to the app and by button. Known words hide furigana and romaji.
+- [x] Media scan: chosen folders, optional Android gallery, all-files shortcut, minimum length, excluded folders and keywords, automatic subtitles by name.
+- [x] Fixed on the way: the AI translation of a card was never stored; saving a known word again made it new; the length of picked videos was never stored, so progress stayed at 0%; relinking a video lost its subtitle and position.
+- [x] `SubtitleWebClientTest` closed its stand-in server before the headers were sent, which failed when Gradle ran on JDK 25; it flushes now.
+- Checked on an Android 15 emulator with AnkiDroid 2.25.3: folder and gallery scan, every filter, permission pages, hide and show again, update install over alpha09 with a card, mining, progress up, down and up again (intervals set in the collection file, not by real reviews), backup without keys, uninstall, restore, relink through another folder, foreign and truncated archives, share sheet.
+- Gate: `flutter analyze` — `No issues found!`; `flutter test` — `+243: All tests passed!`; `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` — `BUILD SUCCESSFUL`, JVM 194 passed / 7 skipped / 0 failed, lint 0 errors / 68 warnings (17 more `UseKtx` hints); wiring 4 passed. `:app:assembleRelease` — `BUILD SUCCESSFUL`, versionCode 16. Gradle part run on JDK 21.
+- Signing key replaced: the old one is lost, so alpha10 cannot install over alpha09 or older. New certificate SHA-256 `29f569c97c7d70b5c3385f60c49f48b5f9da8708a1740b51baa680a655d947e2`, valid until 2076. Signed APK 78696398 bytes, SHA-256 `07f6cfb9fdfe9c334e2520299fd96b62485faf4d22c0697053851b1712ddd2e6`. Checked on the emulator: import of an alpha09 `Cadangan JSON`, folder scan, playback with the neighbouring subtitle, study note, restore of a zip.
+- [ ] Not verified: a physical phone, SD card folders, libraries with hundreds of videos, Android 12 and 13 permission dialogs, backup with keys on a device (JVM test only).
+- Only Hiyori's note type and the one chosen in Settings are read, so words known from other decks do not count.
 
 ### [2026-12-26] — 0.7.0-alpha09 · Player controls after phone feedback
 

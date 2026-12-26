@@ -1,4 +1,4 @@
-# Subtitle Jepang — Hiyori 0.7.0-alpha09
+# Subtitle Jepang — Hiyori 0.7.0-alpha11
 
 ## Cara pakai
 

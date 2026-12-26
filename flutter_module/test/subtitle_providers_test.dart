@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hiyori_flutter/library/library_source.dart';
 import 'package:hiyori_flutter/main.dart';
 import 'package:hiyori_flutter/subtitles/subtitle_search_sheet.dart';
 import 'package:material_ui/material_ui.dart';
@@ -230,17 +231,19 @@ void main() {
     );
   });
   test(
-    'opening a different video via picker clears the previous online track',
+    'opening a different video clears the previous online track',
     () async {
       state.mediaUri = 'content://old';
       state.subtitleUri = 'file:///old.srt';
       messenger.setMockMethodCallHandler(
         hiyoriChannel,
-        (call) async => call.method == 'pickVideo'
+        (call) async => call.method == 'openSource'
             ? {'uri': 'content://new', 'title': 'Episode 2'}
             : null,
       );
-      await state.openVideo();
+      await state.openSource(
+        const LibrarySource(uri: 'content://new', title: 'Episode 2'),
+      );
       expect(state.subtitleUri, isNull);
     },
   );

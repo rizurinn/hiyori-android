@@ -189,7 +189,8 @@ class SubtitleWebClientTest {
         route("/files/huge.ass") { exchange ->
             exchange.responseHeaders.add("Content-Type", "application/octet-stream")
             exchange.sendResponseHeaders(200, SubtitleWebClient.MAX_DOWNLOAD_BYTES + 1)
-            exchange.responseBody.use { it.write(ByteArray(1024)) }
+            // Closing early drops headers that were not flushed, and the client would see no answer at all.
+            exchange.responseBody.use { it.write(ByteArray(1024)); it.flush() }
         }
         val hit = SubtitleHit(
             source = "jimaku",

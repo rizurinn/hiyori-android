@@ -243,7 +243,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Belum ada media'), findsOneWidget);
-      expect(find.text('Buka video'), findsOneWidget);
+      expect(find.text('Pilih folder'), findsOneWidget);
     });
 
     testWidgets('lists stored media with status and progress', (
@@ -348,11 +348,9 @@ void main() {
       expect(find.text('Belum ada media'), findsOneWidget);
     });
 
-    testWidgets('openVideo refreshes "Media tersimpan" on the same frame', (
+    testWidgets('a finished scan fills "Media tersimpan" on the same frame', (
       WidgetTester tester,
     ) async {
-      // Native persists the picked video before answering, then returns it — so
-      // openVideo must pull the fresh list immediately, with no restart needed.
       final AppState state = await _bootstrappedState(tester);
       expect(state.sources, isEmpty);
 
@@ -360,12 +358,8 @@ void main() {
         hiyoriChannel,
         (MethodCall call) async {
           switch (call.method) {
-            case 'pickVideo':
-              return <Object?, Object?>{
-                'uri': 'content://media/new-episode.mp4',
-                'title': 'New Episode',
-                'resumeMs': 0,
-              };
+            case 'scanMedia':
+              return <Object?, Object?>{'videos': 1, 'subtitles': 0};
             case 'refreshSources':
               return <Object?, Object?>{
                 'sources': <Map<Object?, Object?>>[
@@ -393,11 +387,10 @@ void main() {
       await tester.pumpWidget(_libraryHarness(state));
       await tester.pump();
 
-      await state.openVideo();
+      await state.scanMedia();
       await tester.pump();
       await tester.pump();
 
-      expect(state.mediaUri, 'content://media/new-episode.mp4');
       expect(state.sources, hasLength(1));
       expect(state.sources.first.title, 'New Episode');
       expect(find.text('New Episode'), findsOneWidget);
