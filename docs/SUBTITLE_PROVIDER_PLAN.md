@@ -1,10 +1,10 @@
-# Subtitle Jepang — Hiyori 0.7.0-alpha11
+# Subtitle Jepang — Hiyori 0.7.0-alpha12
 
 ## Cara pakai
 
 1. Buka video. Di bawah video yang belum punya subtitle, pilih **Cari subtitle online**. Bisa juga lewat pengaturan player atau kartu video di Library.
 2. Periksa judul dan kolom **Ep.** sebelum mencari. Contoh: `Otakudesu.io_CRBN.P2--02_720p.mp4` dipisah menjadi `CRBN Part 2` dan episode `2`. Singkatan adalah perkiraan; bila hasil kosong, ketik `Chitose-kun wa Ramune Bin no Naka Part 2`. Kosongkan Ep. untuk mencoba penomoran lain.
-3. Buka judul lalu pilih berkas sesuai rilis. Jika Ep. diisi, hanya berkas dengan nomor cocok yang muncul. Kosongkan Ep. untuk melihat semua, termasuk nama yang tidak dikenali. Jika ZIP berisi beberapa berkas, pilih satu. Periksa waktu dialog dan sesuaikan offset bila perlu.
+3. Buka judul lalu pilih berkas sesuai rilis. Jika Ep. diisi, hanya berkas dengan nomor cocok yang muncul. Kosongkan Ep. untuk melihat semua, termasuk nama yang tidak dikenali. Jika ZIP berisi beberapa berkas, pilih satu. Periksa waktu dialog. Bila meleset, buka **Subtitle tracks › Sinkron subtitle** dan geser garis waktunya.
 4. Video yang dibuka dari Library memuat kembali berkas terpasang dari penyimpanan aplikasi, termasuk saat offline. Hak baca video tetap diperlukan. Untuk sumber lain, buka **Settings › Sumber Subtitle Online**, ubah sakelar lalu pilih **Simpan**.
 
 ## Sumber

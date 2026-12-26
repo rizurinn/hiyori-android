@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hiyori_flutter/library/library_source.dart';
@@ -443,10 +445,13 @@ void main() {
       await tester.pumpWidget(shell(state));
       await tester.pumpAndSettle();
 
-      final AnimatedSwitcher switcher = tester.widget<AnimatedSwitcher>(
-        find.byType(AnimatedSwitcher).first,
-      );
-      expect(switcher.duration, HiyoriMotion.screen);
+      await tester.tap(find.text('Settings'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final Finder fade = find.byKey(const Key('tab-entrance'));
+      expect(tester.widget<FadeTransition>(fade).opacity.value, lessThan(1));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FadeTransition>(fade).opacity.value, 1);
 
       await tester.tap(find.text('Library'));
       await tester.pumpAndSettle();
@@ -471,10 +476,65 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final AnimatedSwitcher switcher = tester.widget<AnimatedSwitcher>(
-        find.byType(AnimatedSwitcher).first,
+      await tester.tap(find.text('Settings'));
+      await tester.pump();
+      final Finder fade = find.byKey(const Key('tab-entrance'));
+      expect(tester.widget<FadeTransition>(fade).opacity.value, 1);
+    });
+
+    testWidgets('every tab comes back where it was left', (
+      WidgetTester tester,
+    ) async {
+      tester.view
+        ..physicalSize = const Size(390, 844)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final AppState state = await _bootstrappedState(
+        tester,
+        sources: <Map<Object?, Object?>>[
+          for (int i = 0; i < 30; i++)
+            _sourcePayload(uri: 'content://$i', title: 'Video $i', updatedAt: 99 - i),
+        ],
       );
-      expect(switcher.duration, Duration.zero);
+      await tester.pumpWidget(shell(state));
+      await tester.pumpAndSettle();
+      double offset(Type page) => tester
+          .state<ScrollableState>(
+            find
+                .descendant(of: find.byType(page), matching: find.byType(Scrollable))
+                .first,
+          )
+          .position
+          .pixels;
+      await tester.drag(find.byType(LibraryPage), const Offset(0, -900));
+      await tester.pumpAndSettle();
+      final double library = offset(LibraryPage);
+      expect(library, greaterThan(500));
+
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      for (int i = 0; i < 4; i++) {
+        await tester.drag(find.byType(SettingsPage), const Offset(0, -600));
+        await tester.pumpAndSettle();
+      }
+      final double settings = offset(SettingsPage);
+      expect(settings, greaterThan(1000));
+
+      await tester.tap(find.text('Library'));
+      await tester.pumpAndSettle();
+      expect(offset(LibraryPage), library);
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      expect(offset(SettingsPage), settings);
+
+      // The player replaces every page; Library still opens at the same place.
+      state.open(Destination.library);
+      unawaited(state.setFullscreenPlayer(true));
+      await tester.pump();
+      expect(find.byType(LibraryPage), findsNothing);
+      unawaited(state.setFullscreenPlayer(false));
+      await tester.pumpAndSettle();
+      expect(offset(LibraryPage), library);
     });
 
     testWidgets('body clears the status bar and nav bar', (

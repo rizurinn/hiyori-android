@@ -83,7 +83,7 @@ class MediaScanner(private val context: Context, private val store: LocalStore) 
             for (child in children) {
                 if (child.mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                     if (depth < MAX_DEPTH && !child.name.startsWith('.')) queue += child.id to depth + 1
-                } else if (isVideo(child)) {
+                } else if (ScanLibrary.isVideo(child.name, child.mime, child.size)) {
                     val subtitle = SubtitleMatcher.pick(child.name, names.keys)?.let(names::getValue)
                     videos += ScannedVideo(
                         uri = DocumentsContract.buildDocumentUriUsingTree(tree, child.id).toString(),
@@ -116,9 +116,6 @@ class MediaScanner(private val context: Context, private val store: LocalStore) 
         }
     }.orEmpty()
 
-    private fun isVideo(child: Child): Boolean =
-        child.mime.startsWith("video/") || child.name.substringAfterLast('.', "").lowercase() in VIDEO_EXTENSIONS
-
     private fun gallery(settings: ScanSettings): List<ScannedVideo> {
         if (galleryAccess() == "none") return emptyList()
         val siblings = HashMap<File, List<String>>()
@@ -140,6 +137,7 @@ class MediaScanner(private val context: Context, private val store: LocalStore) 
                     val normalized = ScanLibrary.normalizePath(path)
                     if (settings.excludesFolder(normalized)) continue
                     val name = cursor.getString(1) ?: path.substringAfterLast('/')
+                    if (!ScanLibrary.isVideo(name, "video/", cursor.getLong(2))) continue
                     val directory = File(path).parentFile
                     val subtitle = if (directory == null || !hasAllFiles()) null else {
                         SubtitleMatcher.pick(name, siblings.getOrPut(directory) { directory.list().orEmpty().filter(SubtitleMatcher::isSubtitle) })
@@ -201,6 +199,5 @@ class MediaScanner(private val context: Context, private val store: LocalStore) 
     private companion object {
         const val MAX_DEPTH = 12
         const val MAX_VIDEOS = 5_000
-        val VIDEO_EXTENSIONS = setOf("mkv", "mp4", "m4v", "webm", "avi", "mov", "m2ts", "wmv", "flv", "ogm")
     }
 }

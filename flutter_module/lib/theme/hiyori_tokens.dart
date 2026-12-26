@@ -291,10 +291,10 @@ abstract final class HiyoriSpace {
 /// Three radii and a pill. Small on purpose: on a phone a 16 px corner already
 /// reads as a bubble, so panels sit at 10 and controls at 8.
 abstract final class HiyoriRadius {
-  static const double tag = 6;
-  static const double button = 8;
-  static const double card = 10;
-  static const double sheet = 16;
+  static const double tag = 8;
+  static const double button = 12;
+  static const double card = 16;
+  static const double sheet = 20;
   static const double pill = 999;
 
   static const BorderRadius tagAll = BorderRadius.all(Radius.circular(tag));

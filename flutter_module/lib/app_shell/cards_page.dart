@@ -24,7 +24,8 @@ class _CardsPageState extends State<CardsPage> {
   }
 
   void _onStateChanged() {
-    if (mounted) setState(() {});
+    // A page behind another tab catches up when its tab is opened.
+    if (mounted && TickerMode.valuesOf(context).enabled) setState(() {});
   }
 
   @override

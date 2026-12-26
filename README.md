@@ -2,13 +2,15 @@
 
 Hiyori is a fast, lightweight, video-player-first Android app for Japanese immersion and Anki sentence mining. It plays local videos with interactive Japanese subtitles, lets you look up words with furigana and pitch accent, attaches online subtitle files, explains lines with an optional AI provider, and exports mined cards (text, audio clip, video frame) to AnkiDroid.
 
+**Download:** signed APKs are on the [Releases page](https://github.com/rizurinn/hiyori-android/releases). These are alpha builds. Versions before alpha10 and the `v2.0.0-debug` build use another signing key and must be uninstalled first; save **Cards › Cadangan JSON** there before you do.
+
 The app uses a **hybrid online/offline** architecture on **Android 12 through Android 16 (API 31–36)**: the base APK stays lean, and dictionaries, subtitles and AI are fetched on demand (with caching for offline reuse).
 
 ## Architecture
 
 ```text
 Flutter / Dart (flutter_module)
-├── Video Library / Recent playback / Saved Cards / Settings
+├── Library with study charts / Cards / Settings
 ├── Portrait transcript reader + Landscape fullscreen + Manual PiP HUD
 ├── Tap-to-lookup dictionary sheet + AI explanation tab
 └── Online subtitle search sheet
@@ -17,11 +19,13 @@ Flutter / Dart (flutter_module)
         ▼
 Kotlin Android host (app)
 ├── MainActivity (API 31+ manual PiP via PictureInPictureParams, insets controller)
-├── HiyoriNativeBridge (SAF pickers, subtitle persistence, HTTP clients, Anki, settings)
+├── HiyoriNativeBridge (pickers, permissions, every app-wide request)
+│   ├── MediaScanner + SubtitleMatcher (folders, gallery, neighbouring subtitles)
 │   ├── AjattCatalog + SubtitleWebClient (AJATT, Jimaku REST)
 │   ├── AiTranslationClient + AiCacheDb (Gemini, OpenAI-compatible, SQLite cache)
 │   ├── MediaSource / LocalStore (durable library + subtitles + preferences)
-│   └── AnkiDroidApi + AnkiMediaExtractor (audio clip + video frame)
+│   ├── HiyoriBackup, ImmersionStats, VocabularyStore
+│   └── AnkiDroidApi + AnkiMediaExtractor (audio clip, video frame, review progress)
 └── HiyoriPlayerView (Media3/ExoPlayer platform view, SurfaceView, 200 ms progress ticker)
 ```
 
@@ -34,12 +38,13 @@ Videos and folders are chosen through Android's own picker (SAF), which needs no
 - Videos enter the library through the scan, or when another app opens one with Hiyori. There is no single-file picker; a file picker appears only to relink a lost video or to attach a subtitle the scan did not match.
 - **Pindai media** (Library or Settings) looks through chosen folders, including subfolders, and optionally through Android's video gallery, which is off at first so camera videos stay out. It runs again in the background at every start.
 - A `.srt`, `.ass`, `.ssa` or `.vtt` file with a similar name in the same folder is attached automatically. Japanese files are preferred and files marked as another language are ignored.
-- Filters: minimum length (60 seconds at first), excluded folders, and file name keywords regardless of case. A file found through both a folder and the gallery is listed once. A scanned video removed from the library stays away until **Tampilkan lagi**.
+- Filters: minimum length (60 seconds at first), excluded folders, and file name keywords regardless of case. A file found through both a folder and the gallery is listed once. TypeScript files, which Android reports as MPEG video, are ignored. A scanned video removed from the library stays away until **Tampilkan lagi**.
 - An entry whose file can no longer be read, for example after restoring a backup, is linked to the scanned file of the same name and keeps its position and subtitle.
 - A card on the Library page shows this week's active watch time, subtitle lines played and words saved. A tap opens charts for each of the three: the days of a week and the last eight weeks, where tapping a column shows its value.
 
 ### Player and transcript
 
+- **Sinkron subtitle** (subtitle or settings button of the player) shifts the subtitle while the video plays: drag the time strip, step by 100 ms or 1 s with the resulting video time on every button, or tap **Baris ini terdengar sekarang**. The transcript shows shifted times.
 - Opens local videos from the Library in **Portrait first**, with video on top, a synchronized transcript in the middle and transport controls at the bottom.
 - Transcript rows show a clickable `mm:ss` timestamp badge (tap to seek), Japanese tokens with furigana above kanji (toggle **Furigana + Romaji / Kana / Romaji** readings), tap-to-lookup into the dictionary and AI sheet, and AI translation previews once a line has been translated. The active row is highlighted and kept in view.
 - Rotate to **Landscape fullscreen** at any time; one persistent video surface is kept across Portrait / Landscape / PiP so playback never restarts or leaves a ghost frame.
@@ -81,9 +86,9 @@ Videos and folders are chosen through Android's own picker (SAF), which needs no
 
 Requirements:
 
-- JDK 17
+- JDK 21 (sources compile to Java 17)
 - Android SDK Platform 36 and Build Tools 36 (platform toolchain)
-- Flutter 3.50.x / Dart 3.14.x
+- Flutter 3.50.3 / Dart 3.14.3
 - Gradle 9.5.0, Android Gradle Plugin 9.3.1
 
 Android configuration:
@@ -91,7 +96,7 @@ Android configuration:
 - Application ID: `dev.rizurinn.hiyori`
 - Minimum Android: API 31 (Android 12)
 - Target / Compile SDK: API 36 (Android 16)
-- Version: `0.7.0-alpha11` (`versionCode 17`)
+- Version: `0.7.0-alpha12` (`versionCode 18`)
 
 Create `local.properties`:
 
@@ -145,10 +150,10 @@ app/src/main/java/dev/rizurinn/hiyori/
     └── PlayerStatePreserver.kt     (rotation/PiP resume state)
 
 flutter_module/lib/
-├── app_shell.dart                  (app shell, player, transcript feed, settings)
+├── main.dart, app_shell.dart       (entry point, app state, shell)
+├── app_shell/                      (pages, player, transcript, sheets, setting cards)
 ├── reader/                         (ruby/furigana text widgets)
-├── dictionary/, ai/, subtitles/, library/, vocabulary/, player/, theme/
-└── [hidden: stored credential]
+└── dictionary/, ai/, subtitles/, library/, vocabulary/, player/, theme/
 flutter_module/test/                (widget + unit tests)
 ```
 
@@ -156,6 +161,8 @@ flutter_module/test/                (widget + unit tests)
 
 - Embedded MKV/MP4 text tracks can be selected and played by Media3, but they are shown through Media3's track selection only; interactive lookup requires an external `.srt`/`.ass`/`.vtt` file.
 - Complex ASS/SSA typesetting, karaoke, effects and font attachments are not rendered with libass fidelity.
-- Device-specific behaviours (60 fps playback, PiP transitions, AnkiDroid provider contract) are covered by unit/widget tests and architecture constraints; run on a physical Android 12–16 device for final sign-off.
-- The debug APK is universal, debug-signed and includes Flutter debug runtime data; use an AAB or ABI-split release build for distribution.
+- alpha10 to alpha12 were checked on an Android 15 emulator with AnkiDroid 2.25.3, not yet on a phone. Smoothness and very large libraries still need a real device.
+- The subtitle offset is one value for all videos.
+- Dictionaries with structured glosses, among them most monolingual Yomichan ones, import without meanings.
+- The release APK is universal (three ABIs), which makes it about 79 MB.
 - The repository has no final open-source licence; treat it as not licensed for redistribution until a licence file is added.

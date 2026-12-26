@@ -520,7 +520,7 @@ class _TranscriptRow extends StatelessWidget {
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    formatTime(cue.startMs),
+                    formatTime(cue.startMs + state.subtitleOffsetMs),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -874,35 +874,6 @@ class _CueToolsState extends State<CueTools> {
       title: 'Transcript · ${state.cues.length} cues',
       child: Column(
         children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                'Offset ${state.subtitleOffsetMs >= 0 ? '+' : ''}${state.subtitleOffsetMs}ms',
-              ),
-              OutlinedButton(
-                key: const Key('offset-minus-50'),
-                onPressed: () => state.nudgeSubtitleOffset(-50),
-                child: const Text('-50ms'),
-              ),
-              OutlinedButton(
-                key: const Key('offset-plus-50'),
-                onPressed: () => state.nudgeSubtitleOffset(50),
-                child: const Text('+50ms'),
-              ),
-              OutlinedButton(
-                onPressed: () => state.adjustOffset(-250),
-                child: const Text('-250ms'),
-              ),
-              OutlinedButton(
-                onPressed: () => state.adjustOffset(250),
-                child: const Text('+250ms'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
           TextField(
             controller: searchController,
             onChanged: (_) => setState(() {}),
@@ -945,7 +916,9 @@ class _CueToolsState extends State<CueTools> {
                         return ListTile(
                           dense: true,
                           selected: activeIndex == index,
-                          leading: Text(formatTime(cue.startMs)),
+                          leading: Text(
+                            formatTime(cue.startMs + state.subtitleOffsetMs),
+                          ),
                           title: Text(cue.text),
                           trailing: const Icon(Icons.play_arrow, size: 18),
                           onTap: () => state.seekToCue(cue),

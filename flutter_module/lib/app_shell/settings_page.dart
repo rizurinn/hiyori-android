@@ -19,7 +19,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _onStateChanged() {
-    if (mounted) setState(() {});
+    // A page behind another tab catches up when its tab is opened.
+    if (mounted && TickerMode.valuesOf(context).enabled) setState(() {});
   }
 
   @override
@@ -81,6 +82,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           )),
       () => const SizedBox(height: 12),
+      () => card(LanguageSelector(state: state)),
+      () => const SizedBox(height: 12),
       () => card(SectionCard(
             title: 'Playback',
             child: Column(
@@ -107,19 +110,9 @@ class _SettingsPageState extends State<SettingsPage> {
       () => const SizedBox(height: 12),
       () => _RetainedEditor(child: _AnkiSection(state: state)),
       () => const SizedBox(height: 12),
-      () => card(SectionCard(
-            title: 'Player gestures',
-            child: Text(
-              'Ketuk video untuk menampilkan kontrol. Ketuk dua kali sisi kiri/kanan untuk mundur atau maju ${state.seekIntervalMs ~/ 1000} detik. Gunakan tombol rotasi untuk mode potret/lanskap dan tombol jendela mengambang untuk PiP.',
-              style: TextStyle(color: _paletteOf(context).textMuted),
-            ),
-          )),
-      () => const SizedBox(height: 12),
       () => _RetainedEditor(child: MediaScanCard(state: state)),
       () => const SizedBox(height: 12),
       () => _RetainedEditor(child: BackupCard(state: state)),
-      () => const SizedBox(height: 12),
-      () => card(LanguageSelector(state: state)),
       () => const SizedBox(height: 12),
       () => _RetainedEditor(child: SubtitleSourcesCard(state: state)),
       () => const SizedBox(height: 12),

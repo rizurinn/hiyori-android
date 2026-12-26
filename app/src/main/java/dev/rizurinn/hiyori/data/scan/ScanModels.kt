@@ -84,6 +84,18 @@ data class ScannedVideo(
 }
 
 object ScanLibrary {
+    private val videoExtensions = setOf("mkv", "mp4", "m4v", "webm", "avi", "mov", "m2ts", "wmv", "flv", "ogm")
+
+    /**
+     * Android calls every `.ts` and `.mts` file an MPEG transport stream, TypeScript sources and `.d.ts`
+     * files included. A recording is never smaller than a megabyte, source code never that large.
+     */
+    fun isVideo(name: String, mime: String, sizeBytes: Long): Boolean =
+        when (val extension = name.substringAfterLast('.', "").lowercase()) {
+            "ts", "mts" -> sizeBytes >= 1_000_000L && !name.endsWith(".d.ts", ignoreCase = true)
+            else -> mime.startsWith("video/") || extension in videoExtensions
+        }
+
     /** The same file reached through a folder and through the gallery is listed once; the first one wins. */
     fun distinct(videos: List<ScannedVideo>): List<ScannedVideo> =
         videos.distinctBy { if (it.sizeBytes > 0) "${it.name.lowercase()}|${it.sizeBytes}" else it.uri }

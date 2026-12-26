@@ -100,28 +100,22 @@ void main() {
     await tester.pumpWidget(const HiyoriApp());
     await tester.pumpAndSettle();
 
-    // The study-language control sits at the foot of Settings after the v2.0
-    // navigation slimming, so it has to be scrolled into view first.
     await tester.tap(find.byType(NavigationDestination).at(2));
     await tester.pumpAndSettle();
-
     await tester.scrollUntilVisible(
       find.text('中文 · Mandarin'),
-      300,
+      100,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
-    // The lazy list can settle with the row just under the bottom navigation
-    // bar; ensureVisible brings it fully into the viewport before tapping.
-    await tester.ensureVisible(find.widgetWithText(ChoiceChip, '中文 · Mandarin'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ChoiceChip, '中文 · Mandarin'));
+    await tester.tap(find.text('中文 · Mandarin'));
     await tester.pumpAndSettle();
 
-    final chip = tester.widget<ChoiceChip>(
-      find.widgetWithText(ChoiceChip, '中文 · Mandarin'),
+    final pills = tester.widget<SegmentedButton<StudyLanguage>>(
+      find.byType(SegmentedButton<StudyLanguage>),
     );
-    expect(chip.selected, isTrue);
+    expect(pills.selected, {StudyLanguage.mandarin});
+    expect(find.text('Player gestures'), findsNothing);
   });
 
   testWidgets('subtitle style controls load, update, and reset', (

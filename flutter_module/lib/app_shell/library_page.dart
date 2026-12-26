@@ -13,6 +13,9 @@ class _LibraryPageState extends State<LibraryPage> {
   late final TextEditingController _search = TextEditingController(
     text: widget.state.libraryQuery,
   );
+  late final ScrollController _scroll = ScrollController(
+    initialScrollOffset: state.libraryScroll,
+  )..addListener(() => state.libraryScroll = _scroll.offset);
 
   AppState get state => widget.state;
 
@@ -24,7 +27,8 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   void _onStateChanged() {
-    if (mounted) setState(() {});
+    // A page behind another tab catches up when its tab is opened.
+    if (mounted && TickerMode.valuesOf(context).enabled) setState(() {});
   }
 
   @override
@@ -41,6 +45,7 @@ class _LibraryPageState extends State<LibraryPage> {
   void dispose() {
     state.removeListener(_onStateChanged);
     _search.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -56,6 +61,7 @@ class _LibraryPageState extends State<LibraryPage> {
     final DateTime now = DateTime.now();
 
     return ListView(
+      controller: _scroll,
       padding: const EdgeInsets.all(HiyoriSpace.lg),
       children: <Widget>[
         const PageHeader(eyebrow: 'Hiyori', title: 'Media tersimpan'),

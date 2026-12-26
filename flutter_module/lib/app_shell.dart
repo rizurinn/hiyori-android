@@ -5,6 +5,7 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 
 import 'ai/ai_explanation.dart';
@@ -30,6 +31,7 @@ part 'app_shell/settings_page.dart';
 part 'app_shell/immersion_card.dart';
 part 'app_shell/backup_card.dart';
 part 'app_shell/media_scan_card.dart';
+part 'app_shell/offset_sheet.dart';
 
 @visibleForTesting
 const hiyoriChannel = MethodChannel('dev.rizurinn.hiyori/app');
@@ -545,6 +547,9 @@ class AppState extends ChangeNotifier {
       ValueNotifier<HiyoriThemeMode>(HiyoriThemeMode.system);
   List<LibrarySource> sources = const <LibrarySource>[];
   String libraryQuery = '';
+
+  /// Where the Library list stood when the player took over the screen.
+  double libraryScroll = 0;
   LibraryFilter libraryFilter = LibraryFilter.all;
   List<VocabularyEntry> _vocabulary = const <VocabularyEntry>[];
   List<VocabularyEntry> get vocabulary => _vocabulary;
@@ -793,6 +798,7 @@ class AppState extends ChangeNotifier {
       if (result == null) return;
       await bootstrap(again: true);
       restores++;
+      unawaited(refreshImmersion());
       showNotice(
         '${result['cards']} kartu dan ${result['translations']} terjemahan dipulihkan.'
         '${result['keysMissing'] == true ? ' Isi API key, lalu aktifkan lagi platform AI.' : ''}',
@@ -1676,9 +1682,6 @@ class AppState extends ChangeNotifier {
 
   String? translationForCue(int cueIndex) => cueTranslations[cueIndex];
 
-  /// Nudges subtitle sync by [deltaMs] (the +-50 ms controls in the player).
-  Future<void> nudgeSubtitleOffset(int deltaMs) => setSubtitleOffset(subtitleOffsetMs + deltaMs);
-
   void updateSheetExtent(double pixels) {
     final next = pixels <= 0 ? 0.0 : pixels;
     if ((sheetExtent - next).abs() < 1) return;
@@ -2429,14 +2432,13 @@ class AppState extends ChangeNotifier {
     });
   }
 
-  Future<void> adjustOffset(int deltaMs) =>
-      setSubtitleOffset(subtitleOffsetMs + deltaMs);
-
-  Future<void> setSubtitleOffset(int offsetMs) async {
+  /// [save] is off while a drag is still moving.
+  Future<void> setSubtitleOffset(int offsetMs, {bool save = true}) async {
     subtitleOffsetMs = offsetMs.clamp(-10000, 10000);
     currentCueIndex = findActiveCueIndex(cues, positionNotifier.value, subtitleOffsetMs);
     activeCueNotifier.value = currentCueIndex;
     notifyListeners();
+    if (!save) return;
     await hiyoriChannel.invokeMethod<void>('setSubtitleOffset', {
       'offsetMs': subtitleOffsetMs,
     });
@@ -2741,13 +2743,37 @@ class HiyoriShell extends StatefulWidget {
   State<HiyoriShell> createState() => _HiyoriShellState();
 }
 
-class _HiyoriShellState extends State<HiyoriShell> {
+class _HiyoriShellState extends State<HiyoriShell>
+    with SingleTickerProviderStateMixin {
   String? _lastMessage;
+
+  /// Pages are built on their first visit and kept from then on.
+  final Set<Destination> _visited = <Destination>{};
+  late Destination _shown;
+  late final AnimationController _entrance = AnimationController(
+    vsync: this,
+    duration: HiyoriMotion.layout,
+    value: 1,
+  );
 
   @override
   void initState() {
     super.initState();
+    _shown = widget.state.destination;
     widget.state.addListener(_showMessages);
+    widget.state.shellRevision.addListener(_onShellChanged);
+  }
+
+  void _onShellChanged() {
+    final Destination next = widget.state.destination;
+    if (next == _shown) return;
+    _shown = next;
+    FocusManager.instance.primaryFocus?.unfocus();
+    // Cards may have been added or deleted meanwhile.
+    if (next == Destination.library) unawaited(widget.state.refreshImmersion());
+    if (MediaQuery.maybeDisableAnimationsOf(context) != true) {
+      _entrance.forward(from: 0);
+    }
   }
 
   @override
@@ -2755,7 +2781,9 @@ class _HiyoriShellState extends State<HiyoriShell> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.state, widget.state)) {
       oldWidget.state.removeListener(_showMessages);
+      oldWidget.state.shellRevision.removeListener(_onShellChanged);
       widget.state.addListener(_showMessages);
+      widget.state.shellRevision.addListener(_onShellChanged);
     }
     _showMessages();
   }
@@ -2763,6 +2791,8 @@ class _HiyoriShellState extends State<HiyoriShell> {
   @override
   void dispose() {
     widget.state.removeListener(_showMessages);
+    widget.state.shellRevision.removeListener(_onShellChanged);
+    _entrance.dispose();
     super.dispose();
   }
 
@@ -2821,12 +2851,6 @@ class _HiyoriShellState extends State<HiyoriShell> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    final body = switch (widget.state.destination) {
-      Destination.library => LibraryPage(state: widget.state),
-      Destination.cards => CardsPage(state: widget.state),
-      Destination.settings => SettingsPage(state: widget.state),
-    };
-
     if (widget.state.fullscreenPlayer) {
       return PopScope(
         canPop: false,
@@ -2844,31 +2868,37 @@ class _HiyoriShellState extends State<HiyoriShell> {
       );
     }
 
-    final bool reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-
+    _visited.add(widget.state.destination);
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: AnimatedSwitcher(
-          duration: reduceMotion ? Duration.zero : HiyoriMotion.screen,
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeInCubic,
-          transitionBuilder: (Widget child, Animation<double> animation) {
-            if (reduceMotion) return child;
-            return FadeTransition(
-              opacity: animation,
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(0, 0.015),
-                  end: Offset.zero,
-                ).animate(animation),
-                child: child,
-              ),
-            );
-          },
-          child: KeyedSubtree(
-            key: ValueKey<Destination>(widget.state.destination),
-            child: body,
+        child: FadeTransition(
+          key: const Key('tab-entrance'),
+          opacity: _entrance,
+          child: SlideTransition(
+            position: _entrance.drive(
+              Tween<Offset>(begin: const Offset(0, 0.015), end: Offset.zero),
+            ),
+            // Pages stay alive, so scroll position and half-typed settings survive a switch.
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                for (final Destination page in Destination.values)
+                  if (_visited.contains(page))
+                    Offstage(
+                      key: ValueKey<Destination>(page),
+                      offstage: page != widget.state.destination,
+                      child: TickerMode(
+                        enabled: page == widget.state.destination,
+                        child: switch (page) {
+                          Destination.library => LibraryPage(state: widget.state),
+                          Destination.cards => CardsPage(state: widget.state),
+                          Destination.settings => SettingsPage(state: widget.state),
+                        },
+                      ),
+                    ),
+              ],
+            ),
           ),
         ),
       ),
@@ -2992,17 +3022,18 @@ class LanguageSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     return SectionCard(
       title: 'Study language',
-      child: Wrap(
-        spacing: 10,
-        children: StudyLanguage.values
-            .map(
-              (language) => ChoiceChip(
-                selected: state.language == language,
-                label: Text('${language.nativeLabel} · ${language.label}'),
-                onSelected: (_) => state.setLanguage(language),
-              ),
-            )
-            .toList(),
+      child: SegmentedButton<StudyLanguage>(
+        segments: <ButtonSegment<StudyLanguage>>[
+          for (final StudyLanguage language in StudyLanguage.values)
+            ButtonSegment<StudyLanguage>(
+              value: language,
+              label: Text('${language.nativeLabel} · ${language.label}'),
+            ),
+        ],
+        selected: <StudyLanguage>{state.language},
+        showSelectedIcon: false,
+        onSelectionChanged: (Set<StudyLanguage> choice) =>
+            state.setLanguage(choice.first),
       ),
     );
   }

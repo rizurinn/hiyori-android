@@ -7,12 +7,10 @@
 
 ---
 
-# v2.0 Overhaul Roadmap (Phase 1 – Phase 7)
+# Roadmap
 
-> **v2.0 direction:** video-player-first, hybrid online/offline. `INTERNET` is allowed again, heavy
-> dictionary blobs leave the APK in favour of on-demand download / import, subtitles can be fetched
-> online, and AI translation plus rich AnkiDroid mining land in later phases.
-> Spec: `CLAUDE.md` (`<v2_roadmap>`).
+> Phases 1 to 8 rebuilt the app as a video player first, with optional online parts. Work since then
+> is counted in alpha versions. What is still open: `docs/PRODUCT_PLAN.md`. Working rules: `CLAUDE.md`.
 
 | Phase | Focus Area | Status | Build Verified |
 | :--- | :--- | :--- | :--- |
@@ -33,6 +31,7 @@
 | **alpha09** | One-tap controls, seek animation, no lock or skip buttons, always opens in portrait | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 | **alpha10** | Weekly study note, zip backup, review progress from AnkiDroid, media scan | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built with a new key |
 | **alpha11** | Library fed by the scan only, study charts | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
+| **alpha12** | Live subtitle sync, rounder look, tabs keep their place | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 
 ## Phase 1: Audit, Asset Slimming & Docs Reset
 - [x] Rewrite `CLAUDE.md` for the v2.0 video-player-first / hybrid online-offline architecture (done in `0b8e2d8`).
@@ -135,6 +134,18 @@ Driven by real-device QA on the Galaxy A05s (Android 15): portrait-first study l
 # v2.0 Execution Log
 
 > One entry per verified task. Quote the exact command and its result, or label the result `Not verified:`.
+
+### [2026-12-26] — 0.7.0-alpha12 · Subtitle sync, look, tabs
+
+- [x] Offset numbers stayed old until the sheet was reopened, because the sheet never listened to the state. The new **Sinkron subtitle** sheet moves live: a time strip to drag, steps that name the resulting video time, and one tap to put the nearest line at the playhead. The transcript shows shifted times.
+- [x] The scan took `.d.ts` files for videos: Android reports every `.ts` file as `video/mp2ts`. `.ts` and `.mts` count only from 1 MB up, `.d.ts` never.
+- [x] Corners: tags 8, buttons and fields 12, cards 16, sheets 20.
+- [x] Settings: "Player gestures" removed, study language sits under the theme as the same kind of pill.
+- [x] Library, Cards and Settings stay alive behind each other, so each comes back where it was left. Library also keeps its place across the player.
+- Checked on the emulator: two TypeScript files beside the videos stay out, offset by steps and by dragging, portrait and landscape, stored value, tab positions compared pixel by pixel.
+- Documents: `CLAUDE.md`, the product plan and the architecture were rewritten for the present app; `.mlai/` removed, its rules live in `CLAUDE.md`.
+- Gate: `flutter analyze` — `No issues found!`; `flutter test` — `+249: All tests passed!`; `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` on JDK 21 — `BUILD SUCCESSFUL`, JVM 195 passed / 7 skipped / 0 failed; lint 0 errors; wiring 4 passed. Signed release versionCode 18, 79007698 bytes, SHA-256 `0879950d3fe1b269500ebe1982f59d0d87aa9b4ef5ca6deb76e2f9400a82b772`, same certificate as alpha11.
+- [ ] Not verified: a physical phone. The offset is still one value for all videos.
 
 ### [2026-12-26] — 0.7.0-alpha11 · Scan-only library, study charts
 

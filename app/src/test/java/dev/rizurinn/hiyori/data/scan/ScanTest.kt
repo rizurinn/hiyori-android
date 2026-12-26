@@ -53,6 +53,17 @@ class ScanTest {
     }
 
     @Test
+    fun `typescript is not a video but a recording is`() {
+        assertFalse(ScanLibrary.isVideo("index.d.ts", "video/mp2ts", 4_000))
+        assertFalse(ScanLibrary.isVideo("bundle.d.ts", "video/mp2ts", 3_000_000))
+        assertFalse(ScanLibrary.isVideo("main.TS", "video/mp2ts", 90_000))
+        assertTrue(ScanLibrary.isVideo("NHK 2026-12-20.ts", "video/mp2ts", 900_000_000))
+        assertTrue(ScanLibrary.isVideo("01.mkv", "application/octet-stream", 0))
+        assertTrue(ScanLibrary.isVideo("klip.3gp", "video/3gpp", 10))
+        assertFalse(ScanLibrary.isVideo("01.srt", "application/x-subrip", 10))
+    }
+
+    @Test
     fun `one file found twice is listed once but equal names in two folders are not`() {
         val folder = video("01.mkv", size = 10)
         val gallery = video("01.mkv", folder = "x", size = 10, gallery = true)

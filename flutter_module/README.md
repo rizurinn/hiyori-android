@@ -1,11 +1,12 @@
 # hiyori_flutter
 
-A new Flutter module project.
+The Flutter user interface of [Hiyori Android](../README.md). It is a module, not an app of its own: the Android host in `../app` provides the player and every native channel.
 
-## Getting Started
+```bash
+flutter pub get
+flutter analyze
+flutter test
+flutter build aar --debug
+```
 
-For help getting started with Flutter development, view the online
-[documentation](https://flutter.dev/).
-
-For instructions integrating Flutter modules to your existing applications,
-see the [add-to-app documentation](https://flutter.dev/to/add-to-app).
+Build the AAR before running Gradle in the repository root.

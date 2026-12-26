@@ -596,6 +596,16 @@ class _PlayerCardState extends State<PlayerCard> {
             ),
             if (!_hasFile && tracks.isEmpty)
               const ListTile(title:Text('Belum ada track subtitle')),
+            if (_hasFile)
+              ListTile(
+                leading: const Icon(Icons.sync_alt_rounded),
+                title: const Text('Sinkron subtitle'),
+                trailing: Text(formatOffset(widget.state.subtitleOffsetMs)),
+                onTap: () {
+                  Navigator.pop(context);
+                  _showOffsetSheet();
+                },
+              ),
             ListTile(leading: const Icon(Icons.folder_open),title:const Text('Impor lokal'),onTap:(){
               Navigator.pop(context);widget.state.openSubtitle();
             }),
@@ -622,6 +632,19 @@ class _PlayerCardState extends State<PlayerCard> {
       ),
     );
   }
+
+  Future<void> _showOffsetSheet() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    // The picture stays clear: it is what the subtitle is matched against.
+    barrierColor: Colors.transparent,
+    builder: (_) => SubtitleOffsetSheet(
+      state: widget.state,
+      playing: isPlayingNotifier,
+      onTogglePlay: togglePlayback,
+    ),
+  );
 
   /// The transcript lives in a sheet rather than under the video so the
   /// fullscreen player stays distraction-free.
@@ -667,10 +690,22 @@ class _PlayerCardState extends State<PlayerCard> {
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                 ),
                 ListTile(
+                  key: const Key('player-offset'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.sync_alt_rounded),
+                  title: const Text('Sinkron subtitle'),
+                  subtitle: const Text('Geser waktu subtitle agar pas dengan suara'),
+                  trailing: Text(formatOffset(widget.state.subtitleOffsetMs)),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    _showOffsetSheet();
+                  },
+                ),
+                ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.subtitles_outlined),
-                  title: const Text('Transcript & offset'),
-                  subtitle: const Text('Semua baris subtitle, lompat dan geser waktu'),
+                  title: const Text('Transkrip'),
+                  subtitle: const Text('Cari dan lompat ke baris subtitle'),
                   onTap: () {
                     Navigator.of(context).pop();
                     _showTranscriptSheet();

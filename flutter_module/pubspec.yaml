@@ -1,7 +1,7 @@
 name: hiyori_flutter
 description: Flutter presentation module for the Hiyori Android immersion player.
 publish_to: none
-version: 0.7.0-alpha11+17
+version: 0.7.0-alpha12+18
 
 environment:
   sdk: ^3.14.2

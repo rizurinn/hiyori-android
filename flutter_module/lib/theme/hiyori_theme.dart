@@ -48,7 +48,7 @@ abstract final class HiyoriTheme {
 
     OutlineInputBorder inputBorder(Color color, {double width = 1}) =>
         OutlineInputBorder(
-          borderRadius: HiyoriRadius.tagAll,
+          borderRadius: HiyoriRadius.buttonAll,
           borderSide: BorderSide(color: color, width: width),
         );
 
@@ -319,7 +319,7 @@ abstract final class HiyoriTheme {
         actionTextColor: palette.accentSoft,
         behavior: SnackBarBehavior.floating,
         shape: const RoundedRectangleBorder(
-          borderRadius: HiyoriRadius.tagAll,
+          borderRadius: HiyoriRadius.buttonAll,
         ),
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
