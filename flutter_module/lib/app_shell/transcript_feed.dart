@@ -6,29 +6,121 @@ String kanaToRomaji(String kana) {
       'みゃみゅみょりゃりゅりょぎゃぎゅぎょじゃじゅじょびゃびゅびょ'
       'ぴゃぴゅぴょ';
   const List<String> digraphRomaji = [
-    'kya', 'kyu', 'kyo', 'sha', 'shu', 'sho', 'cha', 'chu', 'cho',
-    'nya', 'nyu', 'nyo', 'hya', 'hyu', 'hyo', 'mya', 'myu', 'myo',
-    'rya', 'ryu', 'ryo', 'gya', 'gyu', 'gyo', 'ja', 'ju', 'jo',
-    'bya', 'byu', 'byo', 'pya', 'pyu', 'pyo',
+    'kya',
+    'kyu',
+    'kyo',
+    'sha',
+    'shu',
+    'sho',
+    'cha',
+    'chu',
+    'cho',
+    'nya',
+    'nyu',
+    'nyo',
+    'hya',
+    'hyu',
+    'hyo',
+    'mya',
+    'myu',
+    'myo',
+    'rya',
+    'ryu',
+    'ryo',
+    'gya',
+    'gyu',
+    'gyo',
+    'ja',
+    'ju',
+    'jo',
+    'bya',
+    'byu',
+    'byo',
+    'pya',
+    'pyu',
+    'pyo',
   ];
   const Map<String, String> table = {
-    'あ': 'a', 'い': 'i', 'う': 'u', 'え': 'e', 'お': 'o',
-    'か': 'ka', 'き': 'ki', 'く': 'ku', 'け': 'ke', 'こ': 'ko',
-    'さ': 'sa', 'し': 'shi', 'す': 'su', 'せ': 'se', 'そ': 'so',
-    'た': 'ta', 'ち': 'chi', 'つ': 'tsu', 'て': 'te', 'と': 'to',
-    'な': 'na', 'に': 'ni', 'ぬ': 'nu', 'ね': 'ne', 'の': 'no',
-    'は': 'ha', 'ひ': 'hi', 'ふ': 'fu', 'へ': 'he', 'ほ': 'ho',
-    'ま': 'ma', 'み': 'mi', 'む': 'mu', 'め': 'me', 'も': 'mo',
-    'や': 'ya', 'ゆ': 'yu', 'よ': 'yo',
-    'ら': 'ra', 'り': 'ri', 'る': 'ru', 'れ': 're', 'ろ': 'ro',
-    'わ': 'wa', 'を': 'o', 'ん': 'n',
-    'が': 'ga', 'ぎ': 'gi', 'ぐ': 'gu', 'げ': 'ge', 'ご': 'go',
-    'ざ': 'za', 'じ': 'ji', 'ず': 'zu', 'ぜ': 'ze', 'ぞ': 'zo',
-    'だ': 'da', 'ぢ': 'ji', 'づ': 'zu', 'で': 'de', 'ど': 'do',
-    'ば': 'ba', 'び': 'bi', 'ぶ': 'bu', 'べ': 'be', 'ぼ': 'bo',
-    'ぱ': 'pa', 'ぴ': 'pi', 'ぷ': 'pu', 'ぺ': 'pe', 'ぽ': 'po',
-    'ぁ': 'a', 'ぃ': 'i', 'ぅ': 'u', 'ぇ': 'e', 'ぉ': 'o',
-    'ゃ': 'ya', 'ゅ': 'yu', 'ょ': 'yo', 'ー': '',
+    'あ': 'a',
+    'い': 'i',
+    'う': 'u',
+    'え': 'e',
+    'お': 'o',
+    'か': 'ka',
+    'き': 'ki',
+    'く': 'ku',
+    'け': 'ke',
+    'こ': 'ko',
+    'さ': 'sa',
+    'し': 'shi',
+    'す': 'su',
+    'せ': 'se',
+    'そ': 'so',
+    'た': 'ta',
+    'ち': 'chi',
+    'つ': 'tsu',
+    'て': 'te',
+    'と': 'to',
+    'な': 'na',
+    'に': 'ni',
+    'ぬ': 'nu',
+    'ね': 'ne',
+    'の': 'no',
+    'は': 'ha',
+    'ひ': 'hi',
+    'ふ': 'fu',
+    'へ': 'he',
+    'ほ': 'ho',
+    'ま': 'ma',
+    'み': 'mi',
+    'む': 'mu',
+    'め': 'me',
+    'も': 'mo',
+    'や': 'ya',
+    'ゆ': 'yu',
+    'よ': 'yo',
+    'ら': 'ra',
+    'り': 'ri',
+    'る': 'ru',
+    'れ': 're',
+    'ろ': 'ro',
+    'わ': 'wa',
+    'を': 'o',
+    'ん': 'n',
+    'が': 'ga',
+    'ぎ': 'gi',
+    'ぐ': 'gu',
+    'げ': 'ge',
+    'ご': 'go',
+    'ざ': 'za',
+    'じ': 'ji',
+    'ず': 'zu',
+    'ぜ': 'ze',
+    'ぞ': 'zo',
+    'だ': 'da',
+    'ぢ': 'ji',
+    'づ': 'zu',
+    'で': 'de',
+    'ど': 'do',
+    'ば': 'ba',
+    'び': 'bi',
+    'ぶ': 'bu',
+    'べ': 'be',
+    'ぼ': 'bo',
+    'ぱ': 'pa',
+    'ぴ': 'pi',
+    'ぷ': 'pu',
+    'ぺ': 'pe',
+    'ぽ': 'po',
+    'ぁ': 'a',
+    'ぃ': 'i',
+    'ぅ': 'u',
+    'ぇ': 'e',
+    'ぉ': 'o',
+    'ゃ': 'ya',
+    'ゅ': 'yu',
+    'ょ': 'yo',
+    'ー': '',
   };
   String katakanaToHiragana(String value) {
     final buffer = StringBuffer();
@@ -46,6 +138,7 @@ String kanaToRomaji(String kana) {
   final buffer = StringBuffer();
   var index = 0;
   var doubleNext = false;
+  var previousVowel = '';
   while (index < normalized.length) {
     final String pair = index + 1 < normalized.length
         ? normalized.substring(index, index + 2)
@@ -63,7 +156,7 @@ String kanaToRomaji(String kana) {
         index++;
         continue;
       }
-      piece = table[char] ?? char;
+      piece = char == 'ー' ? previousVowel : table[char] ?? char;
     }
     if (doubleNext && piece.isNotEmpty) {
       final String first = piece[0];
@@ -74,6 +167,10 @@ String kanaToRomaji(String kana) {
       }
       doubleNext = false;
     }
+    previousVowel =
+        piece.isNotEmpty && 'aiueo'.contains(piece[piece.length - 1])
+        ? piece[piece.length - 1]
+        : '';
     buffer.write(piece);
     index += consumed;
   }
@@ -83,7 +180,7 @@ String kanaToRomaji(String kana) {
 enum TranscriptReadingMode { furigana, kana, romaji }
 
 /// Synchronized, auto-scrolling transcript under the portrait video viewport.
-/// Rows are built lazily by `ListView.builder` so 2 000+ cue files stay smooth.
+/// Index-based navigation stays accurate as readings and translations change row heights.
 class PortraitTranscriptFeed extends StatefulWidget {
   const PortraitTranscriptFeed({
     super.key,
@@ -99,70 +196,117 @@ class PortraitTranscriptFeed extends StatefulWidget {
 }
 
 class _PortraitTranscriptFeedState extends State<PortraitTranscriptFeed> {
-  final ScrollController _scrollController = ScrollController();
-  final Map<int, GlobalKey> _rowKeys = <int, GlobalKey>{};
+  final _items = ItemScrollController();
+  final _positions = ItemPositionsListener.create();
   TranscriptReadingMode _readingMode = TranscriptReadingMode.furigana;
-  int _lastActiveIndex = -2;
+  int _revision = 0;
+
+  /// The reader dragged the list away; stop pulling it back to the active line.
+  bool _paused = false;
 
   @override
   void initState() {
     super.initState();
-    _lastActiveIndex = widget.state.activeCueNotifier.value;
-    widget.state.activeCueNotifier.addListener(_onActiveCueChanged);
+    widget.state.activeCueNotifier.addListener(_follow);
+  }
+
+  @override
+  void didUpdateWidget(PortraitTranscriptFeed oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.state != widget.state) {
+      oldWidget.state.activeCueNotifier.removeListener(_follow);
+      widget.state.activeCueNotifier.addListener(_follow);
+      _follow();
+    }
   }
 
   @override
   void dispose() {
-    widget.state.activeCueNotifier.removeListener(_onActiveCueChanged);
-    _scrollController.dispose();
-    _rowKeys.clear();
+    widget.state.activeCueNotifier.removeListener(_follow);
     super.dispose();
   }
 
-  void _onActiveCueChanged() {
-    final active = widget.state.activeCueNotifier.value;
-    if (active == _lastActiveIndex) return;
-    _lastActiveIndex = active;
-    if (active < 0) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCue(active));
+  /// The active line, or the last one spoken when playback sits in a gap.
+  int get _current {
+    final state = widget.state;
+    final active = state.activeCueNotifier.value;
+    if (active >= 0) return active;
+    final time = state.positionNotifier.value - state.subtitleOffsetMs;
+    return state.cues
+        .lastIndexWhere((cue) => cue.startMs <= time)
+        .clamp(0, state.cues.length - 1);
   }
 
-  void _scrollToCue(int index, {bool retry = true}) {
-    if (!mounted || !_scrollController.hasClients) return;
-    final position = _scrollController.position;
-    if (!position.hasViewportDimension) return;
-    final context = _rowKeys[index]?.currentContext;
-    if (context != null) {
-      Scrollable.ensureVisible(
-        context,
-        alignment: 0.3,
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOut,
-      );
-      return;
-    }
-    if (!retry) return;
-    final target = (index * 96.0).clamp(0.0, position.maxScrollExtent);
-    _scrollController.jumpTo(target);
+  bool _isVisible(int index) => _positions.itemPositions.value.any(
+    (item) =>
+        item.index == index &&
+        item.itemLeadingEdge < 1 &&
+        item.itemTrailingEdge > 0,
+  );
+
+  bool _onUserScroll(UserScrollNotification scroll) {
+    final paused =
+        scroll.direction != ScrollDirection.idle || !_isVisible(_current);
+    if (paused != _paused) setState(() => _paused = paused);
+    return false;
+  }
+
+  void _resume() {
+    setState(() => _paused = false);
+    _follow();
+  }
+
+  void _follow() {
+    if (_paused || widget.state.cues.isEmpty) return;
+    final target = _current;
+    final revision = ++_revision;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _scrollToCue(index, retry: false);
+      if (!mounted ||
+          revision != _revision ||
+          !_items.isAttached ||
+          target >= widget.state.cues.length) {
+        return;
+      }
+      final alignment = target == 0 ? 0.0 : 0.26;
+      if (!_isVisible(target) || MediaQuery.maybeDisableAnimationsOf(context) == true) {
+        _items.jumpTo(index: target, alignment: alignment);
+      } else {
+        unawaited(
+          _items.scrollTo(
+            index: target,
+            alignment: alignment,
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOut,
+          ),
+        );
+      }
     });
   }
-
-  GlobalKey _keyFor(int index) =>
-      _rowKeys.putIfAbsent(index, () => GlobalKey(debugLabel: 'cue-$index'));
 
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
     if (state.cues.isEmpty) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'Belum ada subtitle. Muat file .srt/.ass atau cari online.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: _muted),
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Belum ada subtitle', style: TextStyle(color: _paletteOf(context).textMuted)),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                key: const Key('portrait-online-subtitles'),
+                icon: const Icon(Icons.search_rounded),
+                label: const Text('Cari subtitle online'),
+                onPressed: state.showSubtitleSearchSheet,
+              ),
+              TextButton.icon(
+                icon: const Icon(Icons.folder_open_rounded),
+                label: const Text('Impor lokal'),
+                onPressed: state.openSubtitle,
+              ),
+            ],
           ),
         ),
       );
@@ -179,8 +323,8 @@ class _PortraitTranscriptFeedState extends State<PortraitTranscriptFeed> {
                   'Transcript · ${state.cues.length} baris',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: _muted,
+                  style: TextStyle(
+                    color: _paletteOf(context).textMuted,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     letterSpacing: 0.2,
@@ -198,14 +342,16 @@ class _PortraitTranscriptFeedState extends State<PortraitTranscriptFeed> {
                 onPressed: () {
                   setState(() {
                     _readingMode =
-                        TranscriptReadingMode
-                            .values[(TranscriptReadingMode.values.indexOf(_readingMode) + 1) %
-                                TranscriptReadingMode.values.length];
+                        TranscriptReadingMode.values[(TranscriptReadingMode
+                                    .values
+                                    .indexOf(_readingMode) +
+                                1) %
+                            TranscriptReadingMode.values.length];
                   });
                 },
                 icon: const Icon(Icons.translate, size: 16),
                 label: Text(switch (_readingMode) {
-                  TranscriptReadingMode.furigana => 'Furigana',
+                  TranscriptReadingMode.furigana => 'Furigana + Romaji',
                   TranscriptReadingMode.kana => 'Kana',
                   TranscriptReadingMode.romaji => 'Romaji',
                 }),
@@ -214,23 +360,52 @@ class _PortraitTranscriptFeedState extends State<PortraitTranscriptFeed> {
           ),
         ),
         Expanded(
-          child: ListView.builder(
+          child: Stack(children: [NotificationListener<UserScrollNotification>(
+            onNotification: _onUserScroll,
+            child: ScrollablePositionedList.builder(
             key: const Key('portrait-transcript-list'),
-            controller: _scrollController,
+            itemScrollController: _items,
+            itemPositionsListener: _positions,
+            initialScrollIndex: state.activeCueNotifier.value.clamp(
+              0,
+              state.cues.length - 1,
+            ),
+            initialAlignment: state.activeCueNotifier.value > 0 ? 0.26 : 0,
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
             itemCount: state.cues.length,
             itemBuilder: (context, index) {
               final cue = state.cues[index];
               return _TranscriptRow(
-                key: _keyFor(index),
+                key: ValueKey(cue),
                 state: state,
                 cue: cue,
                 index: index,
                 readingMode: _readingMode,
-                onSeek: () => widget.onSeek(cue.startMs),
+                onSeek: () {
+                  widget.onSeek(
+                    (cue.startMs + state.subtitleOffsetMs).clamp(0, 1 << 53),
+                  );
+                  _resume();
+                },
               );
             },
           ),
+          ),
+          if (_paused)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 8,
+              child: Center(
+                child: FilledButton.icon(
+                  key: const Key('transcript-follow'),
+                  onPressed: _resume,
+                  icon: const Icon(Icons.my_location, size: 18),
+                  label: const Text('Ke subtitle saat ini'),
+                ),
+              ),
+            ),
+          ]),
         ),
       ],
     );
@@ -255,6 +430,7 @@ class _TranscriptRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
     return ValueListenableBuilder<int>(
       valueListenable: state.activeCueNotifier,
       builder: (context, activeIndex, _) {
@@ -265,10 +441,12 @@ class _TranscriptRow extends StatelessWidget {
           duration: const Duration(milliseconds: 160),
           margin: const EdgeInsets.symmetric(vertical: 3),
           decoration: BoxDecoration(
-            color: isActive ? _inkRaised : Colors.transparent,
+            color: isActive ? palette.accentSoft : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: isActive ? _mint.withValues(alpha: 0.55) : Colors.transparent,
+              color: isActive
+                  ? palette.accent.withValues(alpha: 0.55)
+                  : Colors.transparent,
             ),
           ),
           padding: const EdgeInsets.fromLTRB(8, 8, 10, 10),
@@ -280,11 +458,14 @@ class _TranscriptRow extends StatelessWidget {
                 onTap: onSeek,
                 borderRadius: BorderRadius.circular(8),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: isActive
-                        ? _mint.withValues(alpha: 0.18)
-                        : Colors.white.withValues(alpha: 0.06),
+                        ? palette.accent.withValues(alpha: 0.18)
+                        : palette.textPrimary.withValues(alpha: 0.06),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
@@ -292,7 +473,7 @@ class _TranscriptRow extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: isActive ? _mint : _muted,
+                      color: isActive ? palette.accent : palette.textMuted,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
@@ -307,15 +488,37 @@ class _TranscriptRow extends StatelessWidget {
                       state: state,
                       cue: cue,
                       readingMode: readingMode,
+                      active: isActive,
                     ),
+                    if (isActive &&
+                        (translation == null || translation.isEmpty))
+                      TextButton.icon(
+                        key: Key('translate-cue-$index'),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                        ),
+                        onPressed: state.aiLoading
+                            ? null
+                            : () async {
+                                await state.explainSentence(sentence: cue.text);
+                                if (state.aiError != null) {
+                                  state.showNotice(state.aiError!);
+                                }
+                              },
+                        icon: const Icon(Icons.translate, size: 15),
+                        label: Text(
+                          state.aiLoading ? 'Menerjemahkan…' : 'Terjemahkan',
+                        ),
+                      ),
                     if (translation != null && translation.isNotEmpty) ...[
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 8),
                       Text(
                         translation,
                         key: Key('transcript-translation-$index'),
-                        style: const TextStyle(
-                          color: _muted,
-                          fontSize: 13,
+                        style: TextStyle(
+                          color: palette.textSecondary,
+                          fontSize: 14,
                           height: 1.35,
                         ),
                       ),
@@ -336,11 +539,13 @@ class _TranscriptTokenLine extends StatefulWidget {
     required this.state,
     required this.cue,
     required this.readingMode,
+    required this.active,
   });
 
   final AppState state;
   final SubtitleCue cue;
   final TranscriptReadingMode readingMode;
+  final bool active;
 
   @override
   State<_TranscriptTokenLine> createState() => _TranscriptTokenLineState();
@@ -370,95 +575,126 @@ class _TranscriptTokenLineState extends State<_TranscriptTokenLine> {
             style: const TextStyle(fontSize: 17, height: 1.4),
           );
         }
-        if (widget.readingMode == TranscriptReadingMode.furigana) {
-          return TokenizedCueText(
-            tokens: items
-                .map((token) => token.toCueToken())
-                .toList(growable: false),
-            size: 17 * widget.state.readerFontScale,
-            rubyScale: widget.state.rubyScale,
-            showFurigana: widget.state.furiganaVisible,
-            selectedIndex: widget.state.selectedToken?.startOffset,
-            onTap: (token) => _lookup(token, items),
-          );
-        }
         return Wrap(
-          spacing: 2,
-          runSpacing: 4,
+          spacing: 4,
+          runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.end,
           children: [
             for (final token in items)
-              _PlainToken(
+              _ReadingWord(
                 token: token,
                 mode: widget.readingMode,
-                selected: widget.state.selectedToken?.startOffset ==
-                    token.startOffset,
-                onTap: () => _lookup(token.toCueToken(), items),
+                state: widget.state,
+                active: widget.active,
+                cue: widget.cue,
               ),
           ],
         );
       },
     );
   }
-
-  Future<void> _lookup(CueToken token, List<WordToken> items) async {
-    final match = items.firstWhere(
-      (item) => item.startOffset == token.startOffset,
-      orElse: () => items.first,
-    );
-    await widget.state.lookup(match);
-  }
 }
 
-class _PlainToken extends StatelessWidget {
-  const _PlainToken({
+class _ReadingWord extends StatelessWidget {
+  const _ReadingWord({
     required this.token,
     required this.mode,
-    required this.selected,
-    required this.onTap,
+    required this.state,
+    required this.active,
+    required this.cue,
   });
-
   final WordToken token;
   final TranscriptReadingMode mode;
-  final bool selected;
-  final VoidCallback onTap;
+  final AppState state;
+  final bool active;
+  final SubtitleCue cue;
 
   @override
   Widget build(BuildContext context) {
-    final reading = token.reading.isEmpty ? '' : token.reading;
-    final hint = switch (mode) {
-      TranscriptReadingMode.kana => reading,
-      TranscriptReadingMode.romaji => kanaToRomaji(reading),
-      TranscriptReadingMode.furigana => reading,
-    };
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(4),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-        decoration: selected
-            ? BoxDecoration(
-                color: _mint.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(4),
-              )
-            : null,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (hint.isNotEmpty)
-              Text(
-                hint,
-                style: const TextStyle(
-                  fontSize: 10,
-                  height: 1.1,
-                  color: _muted,
-                ),
-              ),
-            Text(
-              token.surface,
-              style: const TextStyle(fontSize: 17, height: 1.25),
+    final palette = _paletteOf(context);
+    final size = 18 * state.readerFontScale;
+    final reading = token.reading;
+    final selected =
+        state.lookupCue == cue &&
+        state.selectedToken?.startOffset == token.startOffset;
+    final color = !active
+        ? palette.textPrimary
+        : switch (token.partOfSpeech) {
+            'noun' => palette.accent,
+            'verb' => palette.accentWarm,
+            'i-adj' || 'na-adj' => palette.pitchOdaka,
+            'particle' => palette.brightness == Brightness.dark
+                ? const Color(0xFF92C9FF)
+                : const Color(0xFF1F5A94),
+            _ => palette.textPrimary,
+          };
+    final kana = RegExp(r'[ぁ-ヿ]').hasMatch(reading);
+    final romaji = kana ? kanaToRomaji(reading) : '';
+    final combined = mode == TranscriptReadingMode.furigana;
+    final runs = combined && token.ruby.isNotEmpty
+        ? token.ruby
+        : [
+            RubyRun(
+              text: token.surface,
+              reading: mode == TranscriptReadingMode.kana && kana
+                  ? reading
+                  : '',
             ),
-          ],
+          ];
+    return InkWell(
+      onTap: () => state.lookup(token, cue: cue),
+      borderRadius: BorderRadius.circular(5),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: selected ? palette.accent.withValues(alpha: 0.19) : Colors.transparent,
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final run in runs)
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if ((combined && state.furiganaVisible) ||
+                            mode == TranscriptReadingMode.kana)
+                          Text(
+                            run.reading,
+                            style: TextStyle(
+                              color: active ? color : palette.textMuted,
+                              fontSize: size * state.rubyScale,
+                              height: 1.15,
+                            ),
+                          ),
+                        Text(
+                          run.text,
+                          style: TextStyle(
+                            fontSize: size,
+                            height: 1.32,
+                            fontWeight: FontWeight.w600,
+                            color: color,
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+              if (mode != TranscriptReadingMode.kana)
+                Text(
+                  romaji,
+                  style: TextStyle(
+                    color: palette.textMuted,
+                    fontSize: size * 0.64,
+                    height: 1.3,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -512,7 +748,9 @@ class _SubtitleTokensState extends State<SubtitleTokens> {
           );
         }
         return TokenizedCueText(
-          tokens: items.map((token) => token.toCueToken()).toList(growable: false),
+          tokens: items
+              .map((token) => token.toCueToken())
+              .toList(growable: false),
           size: 22 * widget.state.readerFontScale,
           rubyScale: widget.state.rubyScale,
           showFurigana: widget.state.furiganaVisible,

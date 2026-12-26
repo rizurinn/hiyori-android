@@ -24,7 +24,7 @@ class SubtitleDnsFallbackTest {
 
     @Test
     fun `parses google resolve answer and tolerates malformed json`() {
-        val google = """{"Status":0,"Answer":[{"name":"kitsunekko.net","type":1,"data":"172.67.135.4"}]}"""
+        val google = """{"Status":0,"Answer":[{"name":"subtitles.ajatt.top","type":1,"data":"172.67.135.4"}]}"""
         assertEquals(listOf("172.67.135.4"), SubtitleDnsFallback.parseDohAnswer(google))
         assertTrue(SubtitleDnsFallback.parseDohAnswer("not json at all").isEmpty())
         assertTrue(SubtitleDnsFallback.parseDohAnswer("""{"Status":3}""").isEmpty())
@@ -70,7 +70,7 @@ class SubtitleDnsFallbackTest {
             clockMs = { 0L },
             systemResolve = { _ -> java.net.InetAddress.getByName("127.0.0.1") },
         )
-        assertEquals("127.0.0.1", fallback.resolve("kitsunekko.net"))
+        assertEquals("127.0.0.1", fallback.resolve("subtitles.ajatt.top"))
     }
 
     @Test

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import java.io.File
+import dev.rizurinn.hiyori.data.AjattCatalog
 import dev.rizurinn.hiyori.data.BoundedTextReader
 import dev.rizurinn.hiyori.data.CardExport
 import dev.rizurinn.hiyori.data.anki.AnkiDroidApi
@@ -60,6 +61,11 @@ class HiyoriNativeBridge(
     private val io = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "hiyori-dictionary-io").apply { isDaemon = true }
     }
+    // Slow catalogues must not hold up the dictionary, the player or other results.
+    private val aiIo = Executors.newSingleThreadExecutor()
+    private val catalogIo = Executors.newFixedThreadPool(4)
+    private val ajatt = AjattCatalog(activity.cacheDir)
+    private val sources = listOf("ajatt", "jimaku")
     private var pendingResult: MethodChannel.Result? = null
     private var pendingAction: PendingAction? = null
     private var externalVideoUri: Uri? = initialVideoUri
@@ -83,7 +89,11 @@ class HiyoriNativeBridge(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         try {
             when (call.method) {
-                "bootstrap" -> result.success(bootstrapPayload())
+                "bootstrap" -> {
+                    // Load the index now so the first subtitle search does not wait for it.
+                    if (store.subtitleSourceEnabled("ajatt")) catalogIo.execute { runCatching { ajatt.refresh() } }
+                    onIo(result) { bootstrapPayload() }
+                }
                 "pickVideo" -> {
                     pendingRelinkUri = null
                     launchOpenDocument(PendingAction.VIDEO, arrayOf("video/*"), result)
@@ -106,9 +116,7 @@ class HiyoriNativeBridge(
                         result,
                     )
                 }
-                "parseSubtitle" -> result.success(
-                    subtitlePayload(Uri.parse(call.string("uri")), call.language()),
-                )
+                "parseSubtitle" -> onIo(result) { subtitlePayload(Uri.parse(call.string("uri")), call.language()) }
                 // Two different jobs used to share this method name: opening the
                 // provider's catalogue in the browser (`openSubtitleSearch`, this
                 // handler) and running the in-app search (`searchSubtitles`). The
@@ -127,24 +135,33 @@ class HiyoriNativeBridge(
                         )
                     }
                 }
-                "searchSubtitles" -> onIo(result) {
-                    subtitleWebClient().search(call.string("query")).map(SubtitleHit::toPayload)
+                "searchSubtitles" -> onIo(result, catalogIo) {
+                    val source = call.string("source")
+                    val query = call.string("query").trim()
+                    require(query.isNotBlank()) { "Masukkan judul." }
+                    require(source in sources && store.subtitleSourceEnabled(source)) { "Sumber tidak aktif." }
+                    val hits = when (source) {
+                        "ajatt" -> ajatt.search(query)
+                        else -> {
+                            require(!store.loadJimakuApiKey().isNullOrBlank()) { "Atur kunci Jimaku dahulu." }
+                            val episode = call.argument<Number>("episode")?.toInt()?.takeIf { it >= 0 }
+                            subtitleWebClient().searchJimaku(query, episode)
+                        }
+                    }
+                    hits.map(SubtitleHit::toPayload)
                 }
-                "kitsunekkoFiles" -> onIo(result) {
-                    subtitleWebClient()
-                        .kitsunekkoFiles(SubtitleHit.fromMap(call.argumentsMap()))
-                        .map(SubtitleHit::toPayload)
+                "subtitleFiles" -> onIo(result, catalogIo) {
+                    val hit = SubtitleHit.fromMap(call.argumentsMap())
+                    require(hit.isDirectory && hit.source == "ajatt" && store.subtitleSourceEnabled("ajatt")) { "Judul tidak tersedia." }
+                    ajatt.files(hit).map(SubtitleHit::toPayload)
                 }
                 "downloadSubtitle" -> onIo(result) { downloadSubtitle(call) }
+                "selectSubtitleFile" -> onIo(result) { selectSubtitleFile(call) }
                 "subtitleSearchUrl" -> result.success(
                     subtitleSearchUrl(call.string("source"), call.string("query")),
                 )
                 "setJimakuApiKey" -> {
                     store.saveJimakuApiKey(call.string("apiKey").trim().ifBlank { null })
-                    result.success(null)
-                }
-                "setKitsunekkoBaseUrl" -> {
-                    store.saveKitsunekkoBaseUrl(call.string("baseUrl"))
                     result.success(null)
                 }
                 "getSubtitleSourceSettings" -> result.success(subtitleSourceSettingsPayload())
@@ -156,13 +173,15 @@ class HiyoriNativeBridge(
                         val key = args["jimakuApiKey"]?.toString()?.trim().orEmpty()
                         if (key.isNotEmpty()) store.saveJimakuApiKey(key)
                     }
-                    store.saveKitsunekkoBaseUrl(args["kitsunekkoBaseUrl"]?.toString())
+                    for (source in sources) {
+                        (args["${source}Enabled"] as? Boolean)?.let { store.saveSubtitleSourceEnabled(source, it) }
+                    }
                     result.success(subtitleSourceSettingsPayload())
                 }
-                "explainSentence" -> onIo(result) { explainSentence(call) }
+                "explainSentence" -> onIo(result, aiIo) { explainSentence(call) }
                 "aiProfiles" -> onIo(result) { loadAiProfiles() }
                 "saveAiProfiles" -> onIo(result) { saveAiProfiles(call) }
-                "testAiProfile" -> onIo(result) { testAiProfile(call) }
+                "testAiProfile" -> onIo(result, aiIo) { testAiProfile(call) }
                 "aiConfig" -> onIo(result) {
                     val config = store.loadAiConfig()
                     mapOf(
@@ -189,7 +208,7 @@ class HiyoriNativeBridge(
                     )
                     result.success(null)
                 }
-                "clearAiCache" -> onIo(result) {
+                "clearAiCache" -> onIo(result, aiIo) {
                     aiCache.clear()
                     null
                 }
@@ -211,9 +230,17 @@ class HiyoriNativeBridge(
                     result,
                 )
                 "tokenize" -> onIo(result) {
-                    dictionary.tokenize(call.string("text")).map { token -> token.toWordToken().toPayload() }
+                    val text = call.string("text")
+                    val tokens = if (call.language() == StudyLanguage.JAPANESE) {
+                        dev.rizurinn.hiyori.data.OfflineReadings.tokenize(text)
+                    } else {
+                        if (!dictionary.isDatabaseReady()) dictionary.ensureReady()
+                        dictionary.tokenize(text)
+                    }
+                    tokens.map { it.toWordToken().toPayload() }
                 }
                 "lookup" -> onIo(result) {
+                    if (!dictionary.isDatabaseReady()) dictionary.ensureReady()
                     val surface = call.string("surface")
                     val pos = call.string("partOfSpeech").takeIf { it.isNotBlank() }
                         ?.let(PartOfSpeech::fromWire)
@@ -369,8 +396,8 @@ class HiyoriNativeBridge(
     }
 
     /** Runs [work] on the dictionary IO thread and answers on the UI thread. */
-    private fun <T> onIo(result: MethodChannel.Result, work: () -> T) {
-        io.execute {
+    private fun <T> onIo(result: MethodChannel.Result, executor: java.util.concurrent.Executor = io, work: () -> T) {
+        executor.execute {
             val outcome = runCatching(work)
             activity.runOnUiThread {
                 outcome
@@ -379,6 +406,8 @@ class HiyoriNativeBridge(
                         result.error(
                             when (error) {
                                 is SubtitleWebException -> error.code
+                                is java.net.SocketTimeoutException -> SubtitleWebClient.CODE_TIMEOUT
+                                is java.io.IOException -> SubtitleWebClient.CODE_OFFLINE
                                 else -> "HIYORI_DICTIONARY"
                             },
                             error.message ?: error.javaClass.simpleName,
@@ -394,11 +423,13 @@ class HiyoriNativeBridge(
         activity.runOnUiThread { runCatching { channel.invokeMethod("dictionaryProgress", payload) } }
     }
 
-    private fun dictionaryList(): List<Map<String, Any?>> =
-        dictionaryList()
+    private fun dictionaryList(): List<Map<String, Any?>> {
+        if (!dictionary.isDatabaseReady()) dictionary.ensureReady()
+        return dictionary.dictionaries().map(DictionaryInfo::toPayload)
+    }
 
     private fun vocabularyList(): List<Map<String, Any?>> =
-        vocabularyList()
+        vocabulary.list().map(VocabularyCodec::toMap)
 
     private fun dictionaryStatus(): Map<String, Any?> = mapOf(
         "ready" to dictionary.isReady(),
@@ -633,7 +664,10 @@ class HiyoriNativeBridge(
         val subtitleUri = durableFile?.let { Uri.fromFile(it).toString() } ?: saved?.subtitleUri
         return mapOf(
             "uri" to uri.toString(),
-            "title" to (uri.lastPathSegment ?: "Local video").substringAfterLast('/'),
+            // Picks from Recent or Videos have ids like "video:18" in the URI, so ask the provider first.
+            "title" to (runCatching { queryDisplayName(uri) }.getOrNull()?.takeIf(String::isNotBlank)
+                ?: saved?.title
+                ?: (uri.lastPathSegment ?: "Local video").substringAfterLast('/')),
             "resumeMs" to store.loadPlaybackPosition(uri),
             "subtitleName" to saved?.subtitleName,
             "subtitleUri" to subtitleUri,
@@ -653,8 +687,9 @@ class HiyoriNativeBridge(
             val readable = canRead(uri)
             activity.runOnUiThread {
                 if (readable) {
-                    if (saved != null) store.recordSource(uri, saved.title)
-                    result.success(videoPayload(uri))
+                    val payload = videoPayload(uri)
+                    if (saved != null) store.recordSource(uri, payload["title"] as? String ?: "")
+                    result.success(payload)
                 } else {
                     result.error(
                         "SOURCE_UNREADABLE",
@@ -683,7 +718,7 @@ class HiyoriNativeBridge(
         language: StudyLanguage = pendingSubtitleLanguage,
     ): Map<String, Any?> {
         val text = readText(uri, MAX_SUBTITLE_CHARS, "Subtitle")
-        val displayName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "subtitle"
+        val displayName = (if (uri.scheme == "content") queryDisplayName(uri) else null) ?: uri.lastPathSegment ?: "subtitle"
         val cues = SubtitleParser.parse(text, displayName, language)
         require(cues.isNotEmpty()) {
             "Tidak ada dialog ${language.displayName} yang valid dalam subtitle SRT/VTT/ASS ini."
@@ -699,16 +734,11 @@ class HiyoriNativeBridge(
 
     /** Fresh client per call so a just-saved Jimaku key takes effect immediately. */
     private fun subtitleWebClient(): SubtitleWebClient =
-        SubtitleWebClient(
-            jimakuApiKey = store.loadJimakuApiKey(),
-            kitsunekkoBaseUrl = store.loadKitsunekkoBaseUrl(),
-        )
+        SubtitleWebClient(jimakuApiKey = store.loadJimakuApiKey())
 
     private fun subtitleSourceSettingsPayload(): Map<String, Any?> = mapOf(
         "jimakuApiKeySet" to !store.loadJimakuApiKey().isNullOrBlank(),
-        "kitsunekkoBaseUrl" to store.loadKitsunekkoBaseUrl(),
-        "defaultKitsunekkoBaseUrl" to SubtitleWebClient.DEFAULT_KITSU_NEKKO_URL,
-    )
+    ) + sources.associate { "${it}Enabled" to store.subtitleSourceEnabled(it) }
 
     private var aiCacheStore: AiCacheDb? = null
     private val aiCache: AiCacheDb
@@ -764,6 +794,7 @@ class HiyoriNativeBridge(
     private fun saveAiProfiles(call: MethodCall): Map<String, Any?> {
         val args = call.argumentsMap()
         val incoming = (args["profiles"] as? List<*>) ?: emptyList<Any>()
+        val saved = store.loadAiProfiles()
         val profiles = incoming.mapNotNull { item ->
             (item as? Map<*, *>)?.let { map ->
                 AiTranslationClient.AiProfile(
@@ -775,12 +806,12 @@ class HiyoriNativeBridge(
                     model = map["model"]?.toString()?.trim().orEmpty(),
                     baseUrl = map["baseUrl"]?.toString()?.trim().orEmpty(),
                     enabled = map["enabled"] != false,
-                )
+                ).retainingKey(saved)
             }
         }
         val targetLanguage = args["targetLanguage"]?.toString()?.ifBlank { "Bahasa Indonesia" }
             ?: "Bahasa Indonesia"
-        require(profiles.isNotEmpty()) { "Minimal satu platform AI harus ada." }
+        require(profiles.all { !it.enabled || it.isConfigured }) { "Isi API key dan model untuk profil aktif." }
         store.saveAiProfiles(profiles, targetLanguage)
         return loadAiProfiles()
     }
@@ -796,9 +827,9 @@ class HiyoriNativeBridge(
             model = args["model"]?.toString()?.trim().orEmpty(),
             baseUrl = args["baseUrl"]?.toString()?.trim().orEmpty(),
             enabled = true,
-        )
+        ).retainingKey(store.loadAiProfiles())
         require(profile.isConfigured) { "Isi API key dan model terlebih dahulu." }
-        return aiClient.testProfile(profile, store.loadAiTargetLanguage())
+        return aiClient.testProfile(profile, call.string("targetLanguage").ifBlank { store.loadAiTargetLanguage() })
     }
 
     /** Browser fallback for sources without a usable REST or directory API. */
@@ -807,47 +838,67 @@ class HiyoriNativeBridge(
         val encoded = query.takeIf { it.isNotEmpty() }?.let(Uri::encode)
         return when (source.lowercase()) {
             "jimaku" -> "https://jimaku.cc/" + (encoded?.let { "?query=$it" } ?: "")
-            "kitsunekko" -> store.loadKitsunekkoBaseUrl()
             else -> "https://github.com/orgs/Nekomoekissaten-SUB/projects/1" +
                 (encoded?.let { "?query=$it" } ?: "")
         }
     }
 
-    /** Downloads an online subtitle, parses it, links it to the library entry. */
+    // Owned by the serial IO executor. No filesystem path crosses back from Dart.
+    private data class Pack(val id: String, val files: List<File>, val video: String, val language: StudyLanguage)
+    private var pendingPack: Pack? = null
+
     private fun downloadSubtitle(call: MethodCall): Map<String, Any?> {
         val hit = SubtitleHit.fromMap(call.argumentsMap())
-        require(hit.url.startsWith("http")) { "Pilih berkas subtitle yang ingin diunduh." }
-        val directory = File(activity.applicationContext.filesDir, SUBTITLES_DIR)
-        val downloaded = subtitleWebClient().download(hit, directory)
-        val files = if (downloaded.file.extension.lowercase() == "zip") {
-            subtitleWebClient().extractSubtitles(downloaded.file, directory)
-        } else {
-            listOf(downloaded.file)
+        require(hit.source in sources && store.subtitleSourceEnabled(hit.source)) { "Sumber tidak aktif." }
+        require(!hit.isDirectory) { "Pilih berkas episode." }
+        val video = call.string("videoUri")
+        val root = File(activity.cacheDir, "subtitle-packs").apply { mkdirs() }
+        pendingPack?.files?.firstOrNull()?.parentFile?.deleteRecursively()
+        pendingPack = null
+        val id = java.util.UUID.randomUUID().toString()
+        val dir = File(root, id)
+        try {
+            val client = subtitleWebClient()
+            val downloaded = client.download(hit, dir).file
+            val files = if (downloaded.extension.equals("zip", true)) {
+                client.extractSubtitles(downloaded, dir).sortedBy { it.name }
+            } else listOf(downloaded)
+            if (files.size == 1) return installSubtitle(files.single(), video, call.language())
+            pendingPack = Pack(id, files, video, call.language())
+            return mapOf("archiveId" to id, "choices" to files.map { it.name })
+        } finally {
+            if (pendingPack == null) dir.deleteRecursively()
         }
-        val downloadedFile = files.first()
-        val videoUri = call.string("videoUri")
-        val file = if (videoUri.isNotBlank()) {
-            moveSubtitleForSource(videoUri, downloadedFile)
-        } else {
-            downloadedFile
+    }
+
+    private fun selectSubtitleFile(call: MethodCall): Map<String, Any?>? {
+        val pack = pendingPack?.takeIf { it.id == call.string("archiveId") }
+            ?: error("Arsip kedaluwarsa. Unduh ulang.")
+        pendingPack = null
+        try {
+            val index = call.argument<Number>("index")?.toInt() ?: return null
+            return installSubtitle(pack.files[index], pack.video, pack.language)
+        } finally {
+            pack.files.first().parentFile?.deleteRecursively()
         }
-        val uri = Uri.fromFile(file)
-        val payload = try {
-            subtitlePayload(uri, call.language())
-        } catch (error: Throwable) {
-            runCatching { file.delete() }
-            throw error
+    }
+
+    private fun installSubtitle(file: File, video: String, language: StudyLanguage): Map<String, Any?> {
+        // Validate first; a broken download cannot overwrite a working subtitle.
+        val parsed = subtitlePayload(Uri.fromFile(file), language)
+        val dir = File(activity.filesDir, SUBTITLES_DIR).apply { mkdirs() }
+        val target = SubtitleWebClient.uniqueFile(dir, sourceSubtitleId(video) + "_" + file.name)
+        val uri = Uri.fromFile(target).toString()
+        try {
+            file.copyTo(target)
+            if (video.isNotBlank()) {
+                store.recordSourceSubtitle(Uri.parse(video), file.name, uri, target.absolutePath)
+            }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
         }
-        val durablePath = file.absolutePath
-        if (videoUri.isNotBlank()) {
-            store.recordSourceSubtitle(
-                Uri.parse(videoUri),
-                file.name,
-                uri.toString(),
-                durablePath,
-            )
-        }
-        return payload + mapOf("linked" to videoUri.isNotBlank(), "subtitlePath" to durablePath)
+        return parsed + mapOf("uri" to uri, "linked" to video.isNotBlank(), "subtitlePath" to target.absolutePath)
     }
 
     private fun sourceSubtitleId(videoUri: String): String =
@@ -877,16 +928,6 @@ class HiyoriNativeBridge(
             }
             target
         }.getOrNull()
-    }
-
-    private fun moveSubtitleForSource(videoUri: String, file: File): File {
-        val target = durableSubtitleTarget(videoUri, file.name)
-        if (target.absolutePath == file.absolutePath) return file
-        return runCatching {
-            file.copyTo(target, overwrite = true)
-            runCatching { file.delete() }
-            target
-        }.getOrDefault(file)
     }
 
     private fun queryDisplayName(uri: Uri): String? = activity.contentResolver.query(
@@ -1237,9 +1278,13 @@ class HiyoriNativeBridge(
         pendingAction = null
         channel.setMethodCallHandler(null)
         io.execute {
+            pendingPack?.files?.firstOrNull()?.parentFile?.deleteRecursively()
             vocabularyStore?.close()
             dictionary.close()
         }
+        aiIo.execute { aiCacheStore?.close() }
+        aiIo.shutdown()
+        catalogIo.shutdownNow()
         io.shutdown()
     }
 

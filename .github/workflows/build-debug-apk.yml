@@ -70,7 +70,7 @@ jobs:
           tag=v2.0.0-debug
           apk=app/build/outputs/apk/debug/app-debug.apk
           commit=$(git rev-parse --short HEAD)
-          notes="v2.0 Video-Player-First hybrid build (commit ${commit}): on-demand dictionary/lexicon, online subtitle search (Jimaku & Kitsunekko), BYOK AI sentence breakdown, and AnkiDroid audio + frame screenshot mining."
+          notes="v2.0 Video-Player-First hybrid build (commit ${commit}): on-demand dictionary/lexicon, online subtitle search (AJATT & Jimaku), BYOK AI sentence breakdown, and AnkiDroid audio + frame screenshot mining."
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$tag" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --prerelease --title "Hiyori Android v2.0.0 (Debug)" --notes "$notes"

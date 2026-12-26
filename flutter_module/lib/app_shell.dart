@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 
 import 'ai/ai_explanation.dart';
@@ -27,9 +29,8 @@ part 'app_shell/settings_page.dart';
 const hiyoriChannel = MethodChannel('dev.rizurinn.hiyori/app');
 const hiyoriSystemChannel = MethodChannel('dev.rizurinn.hiyori/system');
 
-const _inkRaised = Color(0xFF181D27);
-const _mint = Color(0xFF7EDFC4);
-const _muted = Color(0xFFAFA9B8);
+HiyoriPalette _paletteOf(BuildContext context) =>
+    HiyoriTokens.of(context).palette;
 
 /// Morae in [reading]: a small kana merges into the mora before it, so
 /// きょう is two morae and がっこう is four (`っ` stays out of the merge set,
@@ -370,6 +371,7 @@ class AppState extends ChangeNotifier {
         final bool inPip = args is Map<Object?, Object?>
             ? args['isInPip'] == true
             : false;
+        if (inPip && !fullscreenPlayer) return null;
         if (pipMode != inPip) {
           pipMode = inPip;
           notifyListeners();
@@ -438,7 +440,7 @@ class AppState extends ChangeNotifier {
       }
     }
     notice = pendingResumeMs > 0
-        ? 'Video dibuka dari aplikasi lain. Resume di ${formatTime(pendingResumeMs)}.'
+        ? 'Lanjut ${formatTime(pendingResumeMs)}'
         : 'Video dibuka dari aplikasi lain.';
     destination = Destination.library;
     await refreshSources();
@@ -447,6 +449,12 @@ class AppState extends ChangeNotifier {
   }
 
   void _clearSubtitle() {
+    cueTranslations.clear();
+    lookupCue = null;
+    aiExplanation = null;
+    selectedLookup = null;
+    selectedToken = null;
+    _lookupEpoch++;
     subtitleUri = null;
     subtitleName = null;
     cues = const <SubtitleCue>[];
@@ -492,14 +500,16 @@ class AppState extends ChangeNotifier {
 
   /// True while the activity renders in the Android floating window (PiP).
   bool pipMode = false;
-  bool _playbackActive = false;
   int currentCueIndex = 0;
   String? mediaUri;
   int pendingResumeMs = 0;
-  static const String defaultKitsunekkoBaseUrl =
-      'https://kitsunekko.net/dirlist.php?dir=subtitles%2Fjapanese%2F';
   bool jimakuApiKeySet = false;
-  String kitsunekkoBaseUrl = defaultKitsunekkoBaseUrl;
+  bool ajattEnabled = true;
+  bool jimakuEnabled = true;
+  List<String> get subtitleProviders => [
+    if (jimakuEnabled && jimakuApiKeySet) 'jimaku',
+    if (ajattEnabled) 'ajatt',
+  ];
   final Map<int, String> cueTranslations = <int, String>{};
   String? subtitleUri;
   String? subtitleName;
@@ -644,6 +654,7 @@ class AppState extends ChangeNotifier {
     Map<Object?, Object?> result,
     LibrarySource source,
   ) async {
+    _clearSubtitle();
     mediaUri = result['uri']?.toString();
     sourceTitle = result['title']?.toString() ?? source.title;
     final resumeMs = (result['resumeMs'] as num?)?.toInt() ?? 0;
@@ -658,8 +669,8 @@ class AppState extends ChangeNotifier {
         : subtitleNameFromNative;
     final subtitleReadable = result['subtitleReadable'] != false;
     notice = resumeMs > 0
-        ? 'Video dimuat. Resume di ${formatTime(resumeMs)}.'
-        : 'Video dimuat. Tambahkan subtitle SRT/VTT/ASS.';
+        ? 'Lanjut ${formatTime(resumeMs)}'
+        : 'Video dimuat.';
     if (savedSubtitle == null || savedSubtitle.isEmpty) {
       subtitleUri = null;
       subtitleName = null;
@@ -818,6 +829,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> setFullscreenPlayer(bool enabled) async {
     if (fullscreenPlayer == enabled) return;
+    if (!enabled) pipMode = false;
     fullscreenPlayer = enabled;
     notifyListeners();
     try {
@@ -828,19 +840,17 @@ class AppState extends ChangeNotifier {
       // Immersive mode is cosmetic: a host without the channel (widget tests,
       // older activity) must never block playback.
     }
-    // Immersive chrome belongs to the landscape immersion player only.
-    if (enabled) {
-      await setPreferredOrientation(playerOrientation);
-    } else {
-      await setPreferredOrientation('auto');
-    }
+    // Release the Activity rotation constraint in Library, not the player choice.
+    await _requestOrientation(fullscreenPlayer ? playerOrientation : 'auto');
   }
 
-  /// Rotates the activity (`portrait`, `landscape`, `auto`) and remembers the
-  /// choice so the next fullscreen entry re-applies it.
   Future<void> setPreferredOrientation(String mode) async {
     playerOrientation = mode;
     notifyListeners();
+    await _requestOrientation(mode);
+  }
+
+  Future<void> _requestOrientation(String mode) async {
     try {
       await hiyoriSystemChannel.invokeMethod<void>('setPreferredOrientation', {
         'mode': mode,
@@ -853,27 +863,17 @@ class AppState extends ChangeNotifier {
   /// Opens the Android floating window (Picture-in-Picture). Reports whether
   /// the platform accepted it so the HUD can fall back to landscape immersion.
   Future<bool> enterPipMode() async {
+    if (!fullscreenPlayer || mediaUri == null || pipMode) return false;
     try {
       final accepted =
           await hiyoriSystemChannel.invokeMethod<bool>('enterPipMode') ?? false;
-      if (accepted) pipMode = true;
+      if (accepted && fullscreenPlayer && !pipMode) {
+        pipMode = true;
+        notifyListeners();
+      }
       return accepted;
     } on Exception {
       return false;
-    }
-  }
-
-  /// Tells the activity whether video is actively playing, driving auto-PiP on
-  /// `onUserLeaveHint`.
-  Future<void> setPlaybackActive(bool active) async {
-    if (_playbackActive == active) return;
-    _playbackActive = active;
-    try {
-      await hiyoriSystemChannel.invokeMethod<void>('setPlaybackActive', {
-        'active': active,
-      });
-    } on Exception {
-      // Auto-PiP is an enhancement; missing channel just disables it.
     }
   }
 
@@ -964,13 +964,9 @@ class AppState extends ChangeNotifier {
       // previously the list stayed "Belum ada media" until a full app restart.
       await refreshSources();
       if (result == null) return;
-      mediaUri = result['uri']?.toString();
-      sourceTitle = result['title']?.toString() ?? 'Local video';
-      final resumeMs = (result['resumeMs'] as num?)?.toInt() ?? 0;
-      pendingResumeMs = resumeMs;
-      notice = resumeMs > 0
-          ? 'Video dimuat. Resume di ${formatTime(resumeMs)}.'
-          : 'Video dimuat. Tambahkan subtitle SRT/VTT/ASS.';
+      final source = LibrarySource.fromMap(result);
+      if (source == null) return;
+      await _applyOpenedSource(result, source);
       destination = Destination.library;
       await setFullscreenPlayer(true);
     } on PlatformException catch (error) {
@@ -980,6 +976,12 @@ class AppState extends ChangeNotifier {
   }
 
   void _applySubtitlePayload(Map<Object?, Object?> result) {
+    cueTranslations.clear();
+    lookupCue = null;
+    aiExplanation = null;
+    selectedLookup = null;
+    selectedToken = null;
+    _lookupEpoch++;
     subtitleUri = result['uri']?.toString();
     subtitleName = result['name']?.toString();
     subtitleMimeType = result['mimeType']?.toString();
@@ -988,7 +990,7 @@ class AppState extends ChangeNotifier {
         .map(SubtitleCue.fromMap)
         .where((cue) => cue.text.isNotEmpty)
         .toList(growable: false);
-    currentCueIndex = cues.isEmpty ? -1 : 0;
+    currentCueIndex = findActiveCueIndex(cues,positionNotifier.value,subtitleOffsetMs);
     activeCueNotifier.value = currentCueIndex;
   }
 
@@ -1064,7 +1066,11 @@ class AppState extends ChangeNotifier {
 
   /// Opens the offline dictionary for [token]. Rapid taps are latest-wins: a
   /// slow earlier lookup can never overwrite the sheet of a newer selection.
-  Future<void> lookup(WordToken token) async {
+  SubtitleCue? lookupCue;
+  Future<void> lookup(WordToken token,{SubtitleCue? cue}) async {
+    lookupCue = cue ?? currentCue;
+    aiExplanation = null;
+    aiError = null;
     final epoch = ++_lookupEpoch;
     lookupLoading = true;
     selectedToken = token;
@@ -1112,6 +1118,10 @@ class AppState extends ChangeNotifier {
     String reading = '',
   }) async {
     if (sentence.trim().isEmpty || aiLoading) return;
+    final track = cues;
+    final target = lookupCue?.text == sentence ? lookupCue : currentCue;
+    final index = target?.text == sentence ? track.indexOf(target!) : track.indexWhere((c)=>c.text==sentence);
+    final epoch = _lookupEpoch;
     aiLoading = true;
     aiError = null;
     notifyListeners();
@@ -1120,17 +1130,17 @@ class AppState extends ChangeNotifier {
         'explainSentence',
         {'sentence': sentence, 'surface': surface, 'reading': reading},
       );
-      aiExplanation = result == null
-          ? null
-          : AiExplanation.fromMap(result);
-      final translation = aiExplanation?.translation.trim() ?? '';
-      if (translation.isNotEmpty) {
-        final activeIndex = cues.indexWhere((cue) => cue.text == sentence);
-        if (activeIndex >= 0) cueTranslations[activeIndex] = translation;
+      if (identical(track,cues)) {
+        final parsed = result == null ? null : AiExplanation.fromMap(result);
+        if (epoch == _lookupEpoch) aiExplanation = parsed;
+        final translation = parsed?.translation.trim() ?? '';
+        if (translation.isNotEmpty && index >= 0) cueTranslations[index] = translation;
       }
     } on PlatformException catch (error) {
-      aiError = error.message ?? 'Permintaan AI gagal.';
-      aiExplanation = null;
+      if (epoch == _lookupEpoch && identical(track,cues)) {
+        aiError = error.message ?? 'Permintaan AI gagal.';
+        aiExplanation = null;
+      }
     }
     aiLoading = false;
     notifyListeners();
@@ -1172,7 +1182,10 @@ class AppState extends ChangeNotifier {
   Future<Map<Object?, Object?>?> testAiProfile(Map<Object?, Object?> profile) =>
       hiyoriChannel
           .invokeMapMethod<Object?, Object?>('testAiProfile', profile)
-          .catchError((Object error) => null);
+          .catchError((Object error) => <Object?,Object?>{
+            'ok':false,
+            'error':error is PlatformException ? error.message : 'Tidak dapat menguji profil.',
+          });
 
   /// Empties the on-device AI explanation cache (SQLite, `noBackupFilesDir`).
   ///
@@ -1196,11 +1209,11 @@ class AppState extends ChangeNotifier {
 
   void _applySubtitleSourceSettings(Map<Object?, Object?> map) {
     jimakuApiKeySet = map['jimakuApiKeySet'] == true;
-    final raw = map['kitsunekkoBaseUrl']?.toString().trim() ?? '';
-    kitsunekkoBaseUrl = raw.isEmpty ? defaultKitsunekkoBaseUrl : raw;
+    ajattEnabled = map['ajattEnabled'] != false;
+    jimakuEnabled = map['jimakuEnabled'] != false;
   }
 
-  /// Loads the online subtitle source settings (Jimaku key presence + mirror).
+  /// Loads the online subtitle source settings (Jimaku key presence, switches).
   Future<Map<Object?, Object?>?> loadSubtitleSourceSettings() async {
     try {
       final map = await hiyoriChannel
@@ -1214,18 +1227,20 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Persists the Jimaku API key (when non-empty) and the Kitsunekko mirror.
+  /// Persists the Jimaku API key (when non-empty) and the source switches.
   Future<bool> saveSubtitleSourceSettings({
     String jimakuApiKey = '',
     bool clearJimakuApiKey = false,
-    String? kitsunekkoBaseUrl,
+    bool? ajattEnabled,
+    bool? jimakuEnabled,
   }) async {
     try {
       final map = await hiyoriChannel
           .invokeMapMethod<Object?, Object?>('saveSubtitleSourceSettings', {
         'jimakuApiKey': jimakuApiKey,
         'clearJimakuApiKey': clearJimakuApiKey,
-        'kitsunekkoBaseUrl': kitsunekkoBaseUrl ?? this.kitsunekkoBaseUrl,
+        'ajattEnabled': ajattEnabled ?? this.ajattEnabled,
+        'jimakuEnabled': jimakuEnabled ?? this.jimakuEnabled,
       });
       if (map != null) _applySubtitleSourceSettings(map);
       notifyListeners();
@@ -1269,17 +1284,7 @@ class AppState extends ChangeNotifier {
   String? translationForCue(int cueIndex) => cueTranslations[cueIndex];
 
   /// Nudges subtitle sync by [deltaMs] (the +-50 ms controls in the player).
-  Future<void> nudgeSubtitleOffset(int deltaMs) async {
-    final next = (subtitleOffsetMs + deltaMs).clamp(-10000, 10000);
-    subtitleOffsetMs = next;
-    activeCueNotifier.value = findActiveCueIndex(
-      cues,
-      positionNotifier.value,
-      subtitleOffsetMs,
-    );
-    notifyListeners();
-    await hiyoriChannel.invokeMethod<void>('setSubtitleOffset', {'offsetMs': next});
-  }
+  Future<void> nudgeSubtitleOffset(int deltaMs) => setSubtitleOffset(subtitleOffsetMs + deltaMs);
 
   void updateSheetExtent(double pixels) {
     final next = pixels <= 0 ? 0.0 : pixels;
@@ -1297,7 +1302,7 @@ class AppState extends ChangeNotifier {
   Future<void> saveSelectedCard() async {
     final LookupResult? entry = selectedLookup;
     if (entry == null) return;
-    final SubtitleCue? cue = currentCue;
+    final SubtitleCue? cue = lookupCue ?? currentCue;
     final VocabularyEntry card = VocabularyEntry(
       expression: entry.baseForm.isEmpty ? entry.surface : entry.baseForm,
       reading: entry.reading,
@@ -1311,10 +1316,11 @@ class AppState extends ChangeNotifier {
       startMs: cue?.startMs ?? 0,
       endMs: cue?.endMs ?? 0,
       language: language.nativeCode,
-      aiTranslation: aiExplanation?.translation ?? '',
+      aiTranslation: aiExplanation?.translation ?? (cue == null ? null : translationForCue(cues.indexOf(cue))) ?? '',
     );
     await _saveVocabulary(card);
     if (errorMessage != null) return;
+    lookupCue = null;
     selectedLookup = null;
     selectedToken = null;
     notifyListeners();
@@ -1693,96 +1699,177 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// ---- Online subtitle search (Phase 3) ----
+  // Online subtitle search: one request per enabled provider.
 
   SubtitleSearchPhase subtitleSearchPhase = SubtitleSearchPhase.idle;
   List<SubtitleHit> subtitleResults = const <SubtitleHit>[];
   String subtitleSearchQuery = '';
   String? subtitleSearchError;
   String? downloadingSubtitleUrl;
-  String? expandedKitsunekkoUrl;
-  List<SubtitleHit> expandedKitsunekkoFiles = const <SubtitleHit>[];
-  bool expandedKitsunekkoLoading = false;
+  String? expandedTitleUrl;
+  List<SubtitleHit> expandedFiles = const [];
+  bool expandedLoading = false;
+  int _searchId = 0;
+  int _folderId = 0;
+  int? subtitleEpisode;
+  final pendingProviders = <String>{};
 
-  Future<void> searchSubtitles(String rawQuery) async {
-    final String query = rawQuery.trim();
-    if (query.isEmpty) return;
-    subtitleSearchQuery = query;
-    subtitleSearchPhase = SubtitleSearchPhase.loading;
+  void _resetSubtitleSearch() {
+    _searchId++;
+    _folderId++;
+    pendingProviders.clear();
+    subtitleSearchPhase = SubtitleSearchPhase.idle;
     subtitleSearchError = null;
-    expandedKitsunekkoUrl = null;
-    expandedKitsunekkoFiles = const <SubtitleHit>[];
-    notifyListeners();
-    try {
-      final result = await hiyoriChannel.invokeListMethod<Object?>(
-        'searchSubtitles',
-        {'query': query},
-      );
-      subtitleResults = (result ?? const <Object?>[])
-          .whereType<Map<Object?, Object?>>()
-          .map(SubtitleHit.fromMap)
-          .toList(growable: false);
-      subtitleSearchPhase = subtitleResults.isEmpty
-          ? SubtitleSearchPhase.empty
-          : SubtitleSearchPhase.results;
-    } on PlatformException catch (error) {
-      subtitleSearchPhase = SubtitleSearchPhase.error;
-      subtitleSearchError = error.message ?? 'Pencarian subtitle gagal.';
-    }
-    notifyListeners();
+    subtitleResults = const [];
+    expandedTitleUrl = null;
+    expandedFiles = const [];
+    expandedLoading = false;
   }
 
-  /// Lists the subtitle files inside a Kitsunekko title directory.
-  Future<void> loadKitsunekkoFiles(SubtitleHit hit) async {
-    if (expandedKitsunekkoLoading) return;
-    if (expandedKitsunekkoUrl == hit.url) {
-      expandedKitsunekkoUrl = null;
-      expandedKitsunekkoFiles = const <SubtitleHit>[];
+  Future<void> searchSubtitles(String rawQuery) async {
+    final query = rawQuery.trim();
+    _resetSubtitleSearch();
+    final id = _searchId;
+    final providers = subtitleProviders;
+    if (query.isEmpty || providers.isEmpty) {
+      subtitleSearchError = providers.isEmpty
+          ? 'Aktifkan sumber di Pengaturan atau impor berkas lokal.'
+          : 'Masukkan judul terlebih dahulu.';
       notifyListeners();
       return;
     }
-    expandedKitsunekkoUrl = hit.url;
-    expandedKitsunekkoLoading = true;
-    expandedKitsunekkoFiles = const <SubtitleHit>[];
+    subtitleSearchQuery = query;
+    subtitleSearchPhase = SubtitleSearchPhase.loading;
+    pendingProviders.addAll(providers);
     notifyListeners();
+    final batches = <String, List<SubtitleHit>>{};
+    final errors = <String, String>{};
+    await Future.wait(
+      providers.map((source) async {
+        try {
+          final result = await hiyoriChannel.invokeListMethod<Object?>(
+            'searchSubtitles',
+            {'query': query, 'source': source, 'episode': subtitleEpisode},
+          );
+          if (id != _searchId) return;
+          batches[source] = _mapList(result).map(SubtitleHit.fromMap).toList();
+        } on PlatformException catch (e) {
+          if (id != _searchId) return;
+          errors[source] = '$source: ${e.message ?? e.code}';
+        }
+        if (id != _searchId) return;
+        pendingProviders.remove(source);
+        subtitleResults = [
+          for (final provider in providers) ...?batches[provider],
+        ];
+        if (errors.isNotEmpty) subtitleSearchError = errors.values.join(' · ');
+        subtitleSearchPhase = subtitleResults.isNotEmpty
+            ? SubtitleSearchPhase.results
+            : pendingProviders.isNotEmpty
+            ? SubtitleSearchPhase.loading
+            : errors.isNotEmpty
+            ? SubtitleSearchPhase.error
+            : SubtitleSearchPhase.empty;
+        notifyListeners();
+      }),
+    );
+  }
+
+  Future<void> loadSubtitleFiles(SubtitleHit hit) async {
+    final id = ++_folderId;
+    final collapse = expandedTitleUrl == hit.url;
+    expandedTitleUrl = collapse ? null : hit.url;
+    expandedLoading = !collapse;
+    expandedFiles = const [];
+    subtitleSearchError = null;
+    notifyListeners();
+    if (collapse) return;
     try {
       final result = await hiyoriChannel.invokeListMethod<Object?>(
-        'kitsunekkoFiles',
+        'subtitleFiles',
         hit.toMap(),
       );
-      expandedKitsunekkoFiles = (result ?? const <Object?>[])
-          .whereType<Map<Object?, Object?>>()
-          .map(SubtitleHit.fromMap)
-          .toList(growable: false);
+      if (id != _folderId) return;
+      expandedFiles = _mapList(result).map(SubtitleHit.fromMap).toList();
+      if (expandedFiles.isEmpty) {
+        subtitleSearchError = 'Tidak ada berkas subtitle yang didukung.';
+      }
     } on PlatformException catch (error) {
-      subtitleSearchError = error.message ?? 'Gagal membuka direktori.';
-      expandedKitsunekkoUrl = null;
+      if (id != _folderId) return;
+      subtitleSearchError = error.message ?? 'Gagal membuka judul.';
+      expandedTitleUrl = null;
     } finally {
-      expandedKitsunekkoLoading = false;
-      notifyListeners();
+      if (id == _folderId) {
+        expandedLoading = false;
+        notifyListeners();
+      }
     }
   }
 
   /// Downloads [hit], saves it under filesDir/subtitles, links it to
   /// [linkTo] in the library, and loads it into the active player session.
-  Future<bool> downloadSubtitle(SubtitleHit hit, {LibrarySource? linkTo}) async {
+  Future<bool> downloadSubtitle(
+    SubtitleHit hit, {
+    LibrarySource? linkTo,
+  }) async {
     if (downloadingSubtitleUrl != null) return false;
+    final targetUri = linkTo?.uri ?? mediaUri;
     downloadingSubtitleUrl = hit.url;
     subtitleSearchError = null;
     notifyListeners();
     try {
-      final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+      var result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
         'downloadSubtitle',
         {
           ...hit.toMap(),
-          if (linkTo != null) 'videoUri': linkTo.uri,
+          'videoUri': ?targetUri,
+          'language': language.nativeCode,
         },
       );
+      final archive = result?['archiveId'];
+      if (archive is String) {
+        final choices = (result?['choices'] as List).cast<String>();
+        final indices = [for (var i = 0; i < choices.length; i++)
+          if (subtitleEpisode == null || episodeIn(choices[i]) == subtitleEpisode) i];
+        if (indices.isEmpty) subtitleSearchError = 'Episode tidak ada di ZIP. Kosongkan Ep. untuk melihat semua.';
+        final context = navigatorKey.currentContext;
+        final index =
+            indices.isEmpty || context == null || !context.mounted || targetUri != mediaUri
+            ? null
+            : await showModalBottomSheet<int>(
+                context: context,
+                useSafeArea: true,
+                builder: (context) => Column(
+                  children: [
+                    ListTile(
+                      title: const Text('Pilih berkas subtitle'),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: indices.length,
+                        itemBuilder: (context, i) => ListTile(
+                          title: Text(choices[indices[i]]),
+                          onTap: () => Navigator.pop(context, indices[i]),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+        result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
+          'selectSubtitleFile',
+          {'archiveId': archive, 'index': index},
+        );
+      }
       if (result == null) return false;
-      if (linkTo == null || linkTo.uri == mediaUri) {
+      if (targetUri == mediaUri) {
         _applySubtitlePayload(result);
       }
-      notice = 'Subtitle terlampir: ${result['name']?.toString() ?? hit.fileName}';
+      notice = 'Subtitle terpasang · ${cues.length} baris';
       await refreshSources();
       return true;
     } on PlatformException catch (error) {
@@ -1802,10 +1889,11 @@ class AppState extends ChangeNotifier {
       await openSource(forSource);
     }
     if (!context.mounted) return;
-    subtitleSearchError = null;
-    if (subtitleSearchQuery.isEmpty) {
-      subtitleSearchQuery = forSource?.title ?? sourceTitle;
-    }
+    if (forSource != null && forSource.uri != mediaUri) return;
+    _resetSubtitleSearch();
+    final title = forSource?.title ?? sourceTitle;
+    subtitleEpisode = episodeIn(title);
+    subtitleSearchQuery = mediaUri == null ? '' : subtitleTitle(title);
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1818,23 +1906,49 @@ class AppState extends ChangeNotifier {
           query: subtitleSearchQuery,
           error: subtitleSearchError,
           downloadingUrl: downloadingSubtitleUrl,
-          expandedUrl: expandedKitsunekkoUrl,
-          expandedFiles: expandedKitsunekkoFiles,
-          expandedLoading: expandedKitsunekkoLoading,
+          expandedUrl: expandedTitleUrl,
+          expandedFiles: expandedFiles,
+          expandedLoading: expandedLoading,
           videoTitle: forSource?.title ?? sourceTitle,
-          jimakuKeyMissing: !jimakuApiKeySet,
+          providers: subtitleProviders,
+          pending: pendingProviders.toList(),
+          onEpisode: (episode) {
+            subtitleEpisode = episode;
+            notifyListeners();
+          },
+          episode: subtitleEpisode,
+          onLocal: () {
+            Navigator.of(sheetContext).pop();
+            unawaited(openSubtitle());
+          },
+          onSettings: () async {
+            Navigator.of(sheetContext).pop();
+            await setFullscreenPlayer(false);
+            open(Destination.settings);
+          },
           onSearch: searchSubtitles,
-          onDownload: (SubtitleHit hit) => downloadSubtitle(hit, linkTo: forSource),
-          onLoadFiles: loadKitsunekkoFiles,
+          onDownload: (SubtitleHit hit) async {
+            final ok = await downloadSubtitle(hit, linkTo: forSource);
+            if (ok &&
+                sheetContext.mounted &&
+                ModalRoute.of(sheetContext)?.isCurrent == true) {
+              Navigator.of(sheetContext).pop();
+            }
+          },
+          onLoadFiles: loadSubtitleFiles,
           onClose: () => Navigator.of(sheetContext).pop(),
         ),
       ),
     );
+    _resetSubtitleSearch();
   }
 
   void seekToCue(SubtitleCue cue) {
+    final target = (cue.startMs + subtitleOffsetMs).clamp(0, 1 << 53);
     currentCueIndex = cues.indexOf(cue);
-    seekHandler?.call((cue.startMs + subtitleOffsetMs).clamp(0, 1 << 53));
+    activeCueNotifier.value = currentCueIndex;
+    positionNotifier.value = target;
+    seekHandler?.call(target);
     notifyListeners();
   }
 
@@ -1882,6 +1996,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> setSubtitleOffset(int offsetMs) async {
     subtitleOffsetMs = offsetMs.clamp(-10000, 10000);
+    currentCueIndex = findActiveCueIndex(cues, positionNotifier.value, subtitleOffsetMs);
+    activeCueNotifier.value = currentCueIndex;
     notifyListeners();
     await hiyoriChannel.invokeMethod<void>('setSubtitleOffset', {
       'offsetMs': subtitleOffsetMs,
@@ -1984,6 +2100,9 @@ class AppState extends ChangeNotifier {
   }
 
   void closeDictionary() {
+    _lookupEpoch++;
+    lookupLoading = false;
+    lookupCue = null;
     selectedLookup = null;
     selectedToken = null;
     notifyListeners();
@@ -1996,6 +2115,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _resetSubtitleSearch();
     hiyoriChannel.setMethodCallHandler(null);
     positionNotifier.dispose();
     activeCueNotifier.dispose();
@@ -2218,10 +2338,34 @@ class _HiyoriShellState extends State<HiyoriShell> {
   void _showMessages() {
     final text = widget.state.errorMessage ?? widget.state.notice;
     if (text == null || text == _lastMessage) return;
+    final isError = widget.state.errorMessage != null;
     _lastMessage = text;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+      if (text != _lastMessage) return;
+      final screen = MediaQuery.sizeOf(context);
+      final compact = widget.state.fullscreenPlayer || screen.width > screen.height;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.clearSnackBars();
+      if (!widget.state.pipMode) {
+        messenger.showSnackBar(
+          compact
+              ? SnackBar(
+                  behavior: SnackBarBehavior.floating,
+                  width: (screen.width - 32).clamp(1.0, 340.0),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  duration: Duration(milliseconds: isError ? 3500 : 1500),
+                  content: Text(
+                    text,
+                    textAlign: TextAlign.center,
+                    maxLines: isError ? 3 : 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                )
+              : SnackBar(content: Text(text)),
+        );
+      }
       if ((widget.state.errorMessage ?? widget.state.notice) == text) {
         widget.state.consumeMessages();
       }
@@ -2258,7 +2402,6 @@ class _HiyoriShellState extends State<HiyoriShell> {
           }
         },
         child: Scaffold(
-          backgroundColor: Colors.black,
           body: PlayerCard(state: widget.state, fullscreen: true),
         ),
       );
@@ -2513,9 +2656,11 @@ int findActiveCueIndex(
       high = middle - 1;
     }
   }
-  return candidate >= 0 && subtitleTime < cues[candidate].endMs
-      ? candidate
-      : -1;
+  // When a shorter overlapping ASS line ends, resume the longer active line.
+  for (var i=candidate;i>=0 && candidate-i<12;i--) {
+    if (subtitleTime<cues[i].endMs) return i;
+  }
+  return -1;
 }
 
 String formatTime(int ms) {

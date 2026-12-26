@@ -9,6 +9,7 @@ SubtitleHit _hit({
   String source = 'jimaku',
   String fileName = 'ep1.ass',
   bool isArchive = false,
+  bool isDirectory = false,
 }) {
   return SubtitleHit(
     source: source,
@@ -16,6 +17,7 @@ SubtitleHit _hit({
     fileName: fileName,
     url: 'https://example.test/$fileName',
     isArchive: isArchive,
+    isDirectory: isDirectory,
     language: 'ja',
   );
 }
@@ -71,15 +73,15 @@ void main() {
     await pumpPanel(
       tester,
       SubtitleSearchPhase.results,
-      results: <SubtitleHit>[_hit(source: 'kitsunekko')],
+      results: <SubtitleHit>[_hit(source: 'ajatt')],
       jimakuKeyMissing: true,
     );
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('subtitle-jimaku-hint')), findsOneWidget);
     expect(find.textContaining('Jimaku API key belum diatur'), findsOneWidget);
-    // Kitsunekko results still render below the hint.
-    expect(find.text('kitsunekko'), findsOneWidget);
+    // AJATT results still render below the hint.
+    expect(find.text('ajatt'), findsOneWidget);
   });
 
   testWidgets('no hint banner when a Jimaku key is configured', (tester) async {
@@ -102,11 +104,7 @@ void main() {
     tester,
   ) async {
     final List<String> queries = <String>[];
-    await pumpPanel(
-      tester,
-      SubtitleSearchPhase.idle,
-      onSearch: queries.add,
-    );
+    await pumpPanel(tester, SubtitleSearchPhase.idle, onSearch: queries.add);
     await tester.pumpAndSettle();
 
     await tester.enterText(
@@ -185,13 +183,14 @@ void main() {
     expect(attached, same(hit));
   });
 
-  testWidgets('kitsunekko directories expand through onLoadFiles', (
+  testWidgets('AJATT titles expand through onLoadFiles', (
     tester,
   ) async {
     SubtitleHit? requested;
     final SubtitleHit directory = _hit(
-      source: 'kitsunekko',
+      source: 'ajatt',
       fileName: 'Spy x Family',
+      isDirectory: true,
     );
     await pumpPanel(
       tester,
@@ -210,4 +209,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(requested, same(directory));
   });
+
+  testWidgets(
+    'a file inside a dotted title sends its own URL, including episode 14',
+    (tester) async {
+      SubtitleHit? chosen;
+      final directory = _hit(
+        source: 'ajatt',
+        fileName: 'Dr. Stone',
+        isDirectory: true,
+      );
+      final files = List.generate(
+        16,
+        (i) => _hit(source: 'ajatt', fileName: 'episode${i + 1}.srt'),
+      );
+      await tester.pumpWidget(
+        _host(
+          SubtitleSearchPanel(
+            phase: SubtitleSearchPhase.results,
+            results: [directory],
+            expandedUrl: directory.url,
+            expandedFiles: files,
+            onSearch: (_) {},
+            onLoadFiles: (_) {},
+            onDownload: (v) => chosen = v,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('episode1.srt'));
+      expect(chosen?.url, files.first.url);
+      await tester.scrollUntilVisible(
+        find.text('episode14.srt'),
+        250,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('episode14.srt'));
+      expect(chosen?.url, files[13].url);
+    },
+  );
 }

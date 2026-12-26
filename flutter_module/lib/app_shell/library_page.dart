@@ -163,7 +163,7 @@ class _LibraryPageState extends State<LibraryPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Buka katalog resmi di browser memakai judul video. Unduh sendiri lalu impor berkas ASS/SSA, SRT, atau VTT ke Hiyori.',
+                'Cari judul dan pilih episode langsung di Hiyori. AJATT bisa digunakan tanpa API key.',
                 style: TextStyle(color: palette.textMuted),
               ),
               const SizedBox(height: HiyoriSpace.sm),

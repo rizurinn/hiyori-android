@@ -212,22 +212,18 @@ class LocalStore(context: Context) {
         saveSources(MediaSourceStore.remove(loadSources(), uri))
     }
 
+    fun subtitleSourceEnabled(source: String): Boolean =
+        preferences.getBoolean("subtitle_enabled_$source", true)
+
+    fun saveSubtitleSourceEnabled(source: String, enabled: Boolean) {
+        preferences.edit().putBoolean("subtitle_enabled_$source", enabled).apply()
+    }
+
     /** Optional Jimaku API key (BYOK) used by the online subtitle search. */
     fun loadJimakuApiKey(): String? = preferences.getString(KEY_JIMAKU_API_KEY, null)
 
     fun saveJimakuApiKey(value: String?) {
         preferences.edit().putString(KEY_JIMAKU_API_KEY, value?.takeIf { it.isNotBlank() }).apply()
-    }
-
-    /** Optional override for Kitsunekko; empty means the public directory URL. */
-    fun loadKitsunekkoBaseUrl(): String =
-        preferences.getString(KEY_KITSU_NEKKO_BASE_URL, null)
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: SubtitleWebClient.DEFAULT_KITSU_NEKKO_URL
-
-    fun saveKitsunekkoBaseUrl(value: String?) {
-        preferences.edit().putString(KEY_KITSU_NEKKO_BASE_URL, value?.trim()?.takeIf { it.isNotBlank() }).apply()
     }
 
     /** BYOK AI assistant settings (provider, key, model, endpoint, target language). */
@@ -297,6 +293,7 @@ class LocalStore(context: Context) {
         preferences.edit()
             .putString(KEY_AI_PROFILES, array.toString())
             .putString(KEY_AI_TARGET_LANGUAGE, targetLanguage.ifBlank { "Bahasa Indonesia" })
+            .apply { if (profiles.isEmpty()) remove(KEY_AI_API_KEY) } // A deleted key must not survive in the legacy slot.
             .apply()
         profiles.firstOrNull { it.enabled }?.let { primary ->
             saveAiConfig(
@@ -356,7 +353,6 @@ class LocalStore(context: Context) {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_VIDEO_ASPECT = "video_aspect"
         const val KEY_ANKI_MAPPING = "anki_mapping"
-        const val KEY_KITSU_NEKKO_BASE_URL = "kitsunekko_base_url"
 
         /** Mirrors `videoAspectPresets` in flutter_module/lib/app_shell.dart. */
         val VIDEO_ASPECT_MODES = setOf("auto", "16:9", "4:3", "1:1", "21:9", "9:16")

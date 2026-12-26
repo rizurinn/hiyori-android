@@ -1,7 +1,6 @@
 part of '../app_shell.dart';
 
-/// Online subtitle source configuration: Jimaku API key (BYOK) and the
-/// Kitsunekko base URL / mirror.
+/// Online subtitle source configuration: switches and the Jimaku API key (BYOK).
 class SubtitleSourcesCard extends StatefulWidget {
   const SubtitleSourcesCard({super.key, required this.state});
 
@@ -13,11 +12,10 @@ class SubtitleSourcesCard extends StatefulWidget {
 
 class _SubtitleSourcesCardState extends State<SubtitleSourcesCard> {
   final TextEditingController _jimakuKey = TextEditingController();
-  final TextEditingController _kitsunekkoUrl = TextEditingController(
-    text: AppState.defaultKitsunekkoBaseUrl,
-  );
   bool _jimakuKeySet = false;
   bool _saving = false;
+  bool _ajatt = true;
+  bool _jimaku = true;
 
   @override
   void initState() {
@@ -29,15 +27,15 @@ class _SubtitleSourcesCardState extends State<SubtitleSourcesCard> {
     await widget.state.loadSubtitleSourceSettings();
     if (!mounted) return;
     setState(() {
+      _ajatt = widget.state.ajattEnabled;
+      _jimaku = widget.state.jimakuEnabled;
       _jimakuKeySet = widget.state.jimakuApiKeySet;
-      _kitsunekkoUrl.text = widget.state.kitsunekkoBaseUrl;
     });
   }
 
   @override
   void dispose() {
     _jimakuKey.dispose();
-    _kitsunekkoUrl.dispose();
     super.dispose();
   }
 
@@ -47,14 +45,14 @@ class _SubtitleSourcesCardState extends State<SubtitleSourcesCard> {
     final key = _jimakuKey.text.trim();
     final ok = await widget.state.saveSubtitleSourceSettings(
       jimakuApiKey: key,
-      kitsunekkoBaseUrl: _kitsunekkoUrl.text.trim(),
+      ajattEnabled: _ajatt,
+      jimakuEnabled: _jimaku,
     );
     if (!mounted) return;
     setState(() {
       _saving = false;
       _jimakuKeySet = widget.state.jimakuApiKeySet;
       _jimakuKey.clear();
-      _kitsunekkoUrl.text = widget.state.kitsunekkoBaseUrl;
     });
     if (ok) {
       await showDialog<void>(
@@ -80,10 +78,28 @@ class _SubtitleSourcesCardState extends State<SubtitleSourcesCard> {
   Widget build(BuildContext context) {
     final palette = HiyoriTokens.of(context);
     return SectionCard(
-      title: 'Sumber Subtitle Online (Jimaku & Kitsunekko)',
+      title: 'Sumber Subtitle Online',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          SwitchListTile(
+            key: const Key('subtitle-ajatt-enabled'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('AJATT'),
+            subtitle: const Text(
+              'Anime Jepang tanpa akun. Katalog disimpan 6 jam.',
+            ),
+            value: _ajatt,
+            onChanged: _saving ? null : (v) => setState(() => _ajatt = v),
+          ),
+          SwitchListTile(
+            key: const Key('subtitle-jimaku-enabled'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Jimaku'),
+            subtitle: const Text('Digunakan jika API key tersedia.'),
+            value: _jimaku,
+            onChanged: _saving ? null : (v) => setState(() => _jimaku = v),
+          ),
           TextField(
             key: const Key('jimaku-api-key-field'),
             controller: _jimakuKey,
@@ -102,24 +118,11 @@ class _SubtitleSourcesCardState extends State<SubtitleSourcesCard> {
             ),
           ),
           const SizedBox(height: HiyoriSpace.md),
-          TextField(
-            key: const Key('kitsunekko-url-field'),
-            controller: _kitsunekkoUrl,
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-            decoration: const InputDecoration(
-              labelText: 'Kitsunekko Base URL / Mirror',
-              helperText:
-                  'Default: ${AppState.defaultKitsunekkoBaseUrl}',
-              helperMaxLines: 2,
-            ),
-          ),
-          const SizedBox(height: HiyoriSpace.md),
           Row(
             children: [
               Expanded(
                 child: Text(
-                  'Jika Jimaku API key kosong, pencarian tetap berjalan dan memakai Kitsunekko saja.',
+                  'Impor lokal tetap tersedia tanpa koneksi.',
                   style: palette.text.labelMedium,
                 ),
               ),

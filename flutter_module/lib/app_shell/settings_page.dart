@@ -117,10 +117,10 @@ class _SettingsPageState extends State<SettingsPage> {
                       .toList(),
                 ),
                 const SizedBox(height: HiyoriSpace.xs),
-                const Text(
+                Text(
                   'Auto mengikuti ukuran frame video; preset memaksa kotak video '
                   'memakai rasio itu di mode potret.',
-                  style: TextStyle(color: _muted),
+                  style: TextStyle(color: _paletteOf(context).textMuted),
                 ),
               ],
             ),
@@ -130,23 +130,23 @@ class _SettingsPageState extends State<SettingsPage> {
       () => const SizedBox(height: 12),
       () => card(_ReaderSection(state: state)),
       () => const SizedBox(height: 12),
-      () => card(DictionarySectionCard(state: state)),
+      () => _RetainedEditor(child: DictionarySectionCard(state: state)),
       () => const SizedBox(height: 12),
-      () => card(_AnkiSection(state: state)),
+      () => _RetainedEditor(child: _AnkiSection(state: state)),
       () => const SizedBox(height: 12),
       () => card(SectionCard(
             title: 'Player gestures',
             child: Text(
               'Ketuk video untuk menampilkan kontrol. Ketuk dua kali sisi kiri/kanan untuk mundur atau maju ${state.seekIntervalMs ~/ 1000} detik. Gunakan tombol rotasi untuk mode potret/lanskap dan tombol jendela mengambang untuk PiP.',
-              style: const TextStyle(color: _muted),
+              style: TextStyle(color: _paletteOf(context).textMuted),
             ),
           )),
       () => const SizedBox(height: 12),
       () => card(LanguageSelector(state: state)),
       () => const SizedBox(height: 12),
-      () => card(SubtitleSourcesCard(state: state)),
+      () => _RetainedEditor(child: SubtitleSourcesCard(state: state)),
       () => const SizedBox(height: 12),
-      () => AiSettingsCard(state: state),
+      () => _RetainedEditor(child: AiSettingsCard(state: state)),
     ];
     return ListView.builder(
       key: const Key('settings-list'),
@@ -154,6 +154,28 @@ class _SettingsPageState extends State<SettingsPage> {
       itemCount: sections.length,
       itemBuilder: (BuildContext context, int index) => sections[index](),
     );
+  }
+}
+
+/// Build on first scroll into view, retain drafts and loaded (even empty)
+/// provider results only for this visit to Settings.
+class _RetainedEditor extends StatefulWidget {
+  const _RetainedEditor({required this.child});
+  final Widget child;
+
+  @override
+  State<_RetainedEditor> createState() => _RetainedEditorState();
+}
+
+class _RetainedEditorState extends State<_RetainedEditor>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }
 
@@ -275,9 +297,9 @@ class _SubtitleStyleCardState extends State<_SubtitleStyleCard> {
               label: const Text('Reset subtitle'),
             ),
           ),
-          const Text(
+          Text(
             'Berlaku untuk overlay ASS/SRT/VTT dan subtitle internal Media3.',
-            style: TextStyle(color: _muted),
+            style: TextStyle(color: _paletteOf(context).textMuted),
           ),
         ],
       ),

@@ -29,8 +29,13 @@ class _PlayerCardState extends State<PlayerCard> {
   String? lastUri;
   String? lastSubtitleUri;
   bool _subtitleRendererExternal = true;
-  bool? _pushedRendererInternal;
+  bool _hiddenTracks = false;
+  bool get _hasFile => widget.state.subtitleUri != null && widget.state.cues.isNotEmpty;
+  String get _fileLabel => (widget.state.subtitleName ?? widget.state.subtitleUri?.split('/').last ?? 'Subtitle')
+      .replaceFirst(RegExp(r'^[0-9a-fA-F]{1,8}_'), '');
   bool _controlsLocked = false;
+  bool _unlockVisible = false;
+  Timer? _unlockTimer;
   bool _repeatSeekInFlight = false;
   int? _repeatStartMs;
   int? _repeatEndMs;
@@ -78,6 +83,7 @@ class _PlayerCardState extends State<PlayerCard> {
     widget.state.removeListener(_onAppStateChanged);
     poller?.cancel();
     positionPoller?.cancel();
+    _unlockTimer?.cancel();
     hud.dispose();
     controller?.dispose();
     isPlayingNotifier.dispose();
@@ -101,9 +107,6 @@ class _PlayerCardState extends State<PlayerCard> {
     isPlayingNotifier.value = isPlaying;
     hud.setPlaying(isPlaying);
     liveSpeed.value = speed;
-    // Drives Android auto-PiP: only actively playing video drops to the
-    // floating window when the user leaves the app.
-    widget.state.setPlaybackActive(isPlaying);
   }
 
   Future<void> togglePlayback() async {
@@ -131,6 +134,9 @@ class _PlayerCardState extends State<PlayerCard> {
     await _loadMediaIfNeeded();
     await _loadSubtitleIfNeeded();
     await _restorePlayerHandoff(active);
+    if (!mounted || controller != active) return;
+    await _poll();
+    if (!mounted || controller != active) return;
     poller?.cancel();
     positionPoller?.cancel();
     poller = Timer.periodic(const Duration(milliseconds: 350), (_) => _poll());
@@ -145,7 +151,10 @@ class _PlayerCardState extends State<PlayerCard> {
     await active.setSpeed(handoff.speed);
     await active.setVolume(handoff.volume);
     await active.setResizeMode(handoff.resizeMode);
-    if (handoff.subtitleMode == 'OFF') {
+    if (_hasFile) {
+      // A new player attaches its parsed file, regardless of old Media3 selection.
+      _subtitleRendererExternal = true;
+    } else if (handoff.subtitleMode == 'OFF') {
       await active.disableTextTracks();
       _subtitleRendererExternal = false;
     } else {
@@ -161,7 +170,7 @@ class _PlayerCardState extends State<PlayerCard> {
         }
         if (candidate != null) await active.selectTextTrack(candidate);
       }
-      _subtitleRendererExternal = handoff.subtitleMode == 'EXTERNAL';
+      _subtitleRendererExternal = handoff.subtitleMode != 'INTERNAL';
     }
     _repeatStartMs = handoff.repeatStartMs;
     _repeatEndMs = handoff.repeatEndMs;
@@ -238,23 +247,17 @@ class _PlayerCardState extends State<PlayerCard> {
     );
   }
 
-  Future<void> _disableTextTracks() async {
-    final active = controller;
-    if (active == null) return;
-    await active.disableTextTracks();
-    _subtitleRendererExternal = false;
-    widget.state.currentCueIndex = -1;
-    await active.setSubtitleViewEnabled(false);
-    await _poll();
-  }
-
-  Future<void> _selectTextTrack(TextTrackInfo track) async {
-    final active = controller;
-    if (active == null) return;
-    await active.selectTextTrack(track);
-    _subtitleRendererExternal = track.external;
-    await active.setSubtitleViewEnabled(!track.external);
-    if (!track.external) widget.state.currentCueIndex = -1;
+  Future<void> _chooseTrack(TextTrackInfo? internal, {bool off = false}) async {
+    if (internal == null) {
+      await controller?.disableTextTracks();
+    } else {
+      await controller?.selectTextTrack(internal);
+    }
+    if (!mounted) return;
+    setState(() {
+      _hiddenTracks = off;
+      _subtitleRendererExternal = !off && internal == null;
+    });
     await _poll();
   }
 
@@ -273,16 +276,13 @@ class _PlayerCardState extends State<PlayerCard> {
 
   Future<void> _loadSubtitleIfNeeded() async {
     final uri = widget.state.subtitleUri;
-    final active = controller;
-    if (uri == null || active == null || uri == lastSubtitleUri) return;
+    if (uri == null || uri == lastSubtitleUri) return;
     lastSubtitleUri = uri;
-    await active.setExternalSubtitle(
-      uri: uri,
-      mimeType: widget.state.subtitleMimeType ?? 'application/x-subrip',
-      language:
-          widget.state.subtitleLanguage ?? widget.state.language.nativeCode,
-      label: widget.state.subtitleName ?? 'External subtitle',
-    );
+    _hiddenTracks = false;
+    _subtitleRendererExternal = true;
+    // Parsed files are Flutter tracks. Don't reload the media or let Media3's
+    // conversion to x-media3-cues hide an imported ASS/SRT track.
+    await controller?.disableTextTracks();
   }
 
   /// Native progress ticker push (200 ms): updates the live clock/slider and
@@ -345,27 +345,12 @@ class _PlayerCardState extends State<PlayerCard> {
 
   Future<void> _poll() async {
     final active = controller;
-    if (active == null) return;
+    if (active == null || !mounted) return;
     try {
       final next = await active.getState();
+      if (!mounted || active != controller) return;
       widget.state.positionNotifier.value = next.positionMs;
-      final selectedTrack = next.textTracks
-          .where((track) => track.selected)
-          .firstOrNull;
-      final rendererExternal =
-          next.subtitleMode == 'EXTERNAL' ||
-          (selectedTrack != null && selectedTrack.external);
-      final rendererInternal =
-          next.subtitleMode == 'INTERNAL' ||
-          (selectedTrack != null && !selectedTrack.external);
-      if (rendererExternal != _subtitleRendererExternal) {
-        _subtitleRendererExternal = rendererExternal;
-      }
-      // One channel round trip per renderer change instead of two per second.
-      if (_pushedRendererInternal != rendererInternal) {
-        _pushedRendererInternal = rendererInternal;
-        await active.setSubtitleViewEnabled(rendererInternal);
-      }
+      // A missing Media3 text group is normal for an imported Flutter track.
       final repeatStart = _repeatStartMs;
       final repeatEnd = _repeatEndMs;
       final repeatTarget = repeatSeekTarget(
@@ -399,11 +384,7 @@ class _PlayerCardState extends State<PlayerCard> {
           previous.subtitleMode != next.subtitleMode ||
           previous.textTracks.length != next.textTracks.length;
       if (needsRebuild) setState(() {});
-      if (rendererExternal) {
-        widget.state.updateCueForPosition(next.positionMs);
-      } else {
-        widget.state.currentCueIndex = -1;
-      }
+      widget.state.updateCueForPosition(next.positionMs);
       if (next.positionMs > 0 && next.positionMs % 5000 < 450) {
         unawaited(widget.state.persistPlaybackPosition(next.positionMs));
       }
@@ -414,9 +395,7 @@ class _PlayerCardState extends State<PlayerCard> {
 
   Future<void> _handleFullscreenBack() async {
     if (_controlsLocked) {
-      setState(() => _controlsLocked = false);
-      hud.interaction();
-      widget.state.showNotice('Kontrol player dibuka.');
+      _toggleControlsLock();
       return;
     }
     await _toggleFullscreen();
@@ -424,18 +403,64 @@ class _PlayerCardState extends State<PlayerCard> {
 
   void _toggleControlsLock() {
     if (!widget.fullscreen) return;
-    setState(() => _controlsLocked = !_controlsLocked);
     if (_controlsLocked) {
-      hud.hide();
-    } else {
+      _unlockTimer?.cancel();
+      setState(() {
+        _controlsLocked = false;
+        _unlockVisible = false;
+      });
       hud.interaction();
+    } else {
+      hud.hide();
+      _controlsLocked = true;
+      _revealUnlock();
     }
-    widget.state.showNotice(
-      _controlsLocked
-          ? 'Kontrol dikunci. Tekan tombol kunci untuk membuka.'
-          : 'Kontrol player dibuka.',
-    );
   }
+
+  void _revealUnlock() {
+    _unlockTimer?.cancel();
+    setState(() => _unlockVisible = true);
+    _unlockTimer = Timer(kHudHoldDuration, () {
+      if (mounted) setState(() => _unlockVisible = false);
+    });
+  }
+
+  // Keep the video subtree mounted. A hidden lock still has a fixed tap target;
+  // the first tap reveals it, the second unlocks. Back always works as well.
+  Widget _lockOverlay(Widget child) => Stack(
+    fit: StackFit.expand,
+    children: [
+      AbsorbPointer(absorbing: _controlsLocked, child: child),
+      if (_controlsLocked)
+        SafeArea(
+          child: Align(
+            alignment: Alignment.topRight,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: SizedBox.square(
+                dimension: 48,
+                child: _unlockVisible
+                    ? IconButton.filled(
+                        key: const Key('player-unlock'),
+                        tooltip: 'Buka kontrol',
+                        color: _paletteOf(context).textOnAccent,
+                        onPressed: _toggleControlsLock,
+                        icon: const Icon(Icons.lock),
+                      )
+                    : Semantics(
+                        button: true,
+                        label: 'Tampilkan tombol kunci',
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _revealUnlock,
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        ),
+    ],
+  );
 
   void _setRepeatStart() {
     final position = snapshot.positionMs;
@@ -476,7 +501,6 @@ class _PlayerCardState extends State<PlayerCard> {
   Future<void> _showRepeatSheet() async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: _inkRaised,
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: Padding(
@@ -573,74 +597,50 @@ class _PlayerCardState extends State<PlayerCard> {
 
   Future<void> _showTrackSheet() async {
     final active = controller;
-    if (active == null) return;
+    if (active != null) await _poll();
+    if (!mounted) return;
+    final tracks = snapshot.textTracks.where((track) => !track.external).toList();
+    final current = tracks.indexWhere((track) => track.selected);
+    final selected = _hiddenTracks ? -1 : _hasFile && _subtitleRendererExternal ? -2 : current;
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: _inkRaised,
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: ListView(
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
           children: [
-            const ListTile(
-              title: Text('Subtitle tracks'),
-              subtitle: Text(
-                'External ASS/SRT/VTT dan track internal MKV/MP4 yang dideteksi Media3.',
-              ),
-            ),
+            const ListTile(title: Text('Subtitle tracks')),
             RadioGroup<int>(
-              groupValue:
-                  snapshot.textTracks
-                      .where((track) => track.selected)
-                      .map(
-                        (track) =>
-                            track.groupIndex * 1000 + track.trackIndex + 1,
-                      )
-                      .firstOrNull ??
-                  -1,
+              groupValue: selected,
               onChanged: (value) async {
-                if (value == -1) {
-                  await _disableTextTracks();
-                } else {
-                  final track = snapshot.textTracks.firstWhere(
-                    (candidate) =>
-                        candidate.groupIndex * 1000 +
-                            candidate.trackIndex +
-                            1 ==
-                        value,
-                  );
-                  await _selectTextTrack(track);
-                }
+                if (value == null) return;
+                await _chooseTrack(value >= 0 ? tracks[value] : null, off: value == -1);
                 if (context.mounted) Navigator.pop(context);
               },
-              child: Column(
-                children: [
-                  const RadioListTile<int>(value: -1, title: Text('Off')),
-                  ...snapshot.textTracks.map(
-                    (track) => RadioListTile<int>(
-                      value: track.groupIndex * 1000 + track.trackIndex + 1,
-                      enabled: track.supported,
-                      title: Text(track.label),
-                      subtitle: Text(
-                        [
-                          track.language,
-                          track.mimeType,
-                        ].where((part) => part.isNotEmpty).join(' · '),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (snapshot.textTracks.isEmpty)
-              const ListTile(
-                leading: Icon(Icons.info_outline),
-                title: Text('Belum ada track subtitle'),
-                subtitle: Text(
-                  'Muat ASS/SSA/SRT/VTT atau pilih video dengan subtitle internal.',
+              child: Column(children: [
+                const RadioListTile<int>(value: -1, title: Text('Off')),
+                if (_hasFile) RadioListTile<int>(
+                  value: -2,
+                  title: Text(_fileLabel),
+                  subtitle: Text('Eksternal · ${_fileLabel.split('.').last.toUpperCase()} · ${widget.state.cues.length} baris'),
                 ),
-              ),
+                for (var i = 0; i < tracks.length; i++) RadioListTile<int>(
+                  value: i,
+                  enabled: tracks[i].supported,
+                  title: Text(tracks[i].label),
+                  subtitle: Text(['Internal', tracks[i].language].where((s)=>s.isNotEmpty).join(' · ')),
+                ),
+              ]),
+            ),
+            if (!_hasFile && tracks.isEmpty)
+              const ListTile(title:Text('Belum ada track subtitle')),
+            ListTile(leading: const Icon(Icons.folder_open),title:const Text('Impor lokal'),onTap:(){
+              Navigator.pop(context);widget.state.openSubtitle();
+            }),
+            ListTile(leading: const Icon(Icons.search), title:const Text('Cari subtitle online'),onTap:(){
+              Navigator.pop(context);widget.state.showSubtitleSearchSheet();
+            }),
           ],
         ),
       ),
@@ -652,7 +652,6 @@ class _PlayerCardState extends State<PlayerCard> {
   Future<void> _showTranscriptSheet() async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: _inkRaised,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (context) => SafeArea(
@@ -679,7 +678,6 @@ class _PlayerCardState extends State<PlayerCard> {
     var aspectMode = widget.state.videoAspectMode;
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: _inkRaised,
       showDragHandle: true,
       builder: (context) => StatefulBuilder(
         builder: (context, setSheetState) => SafeArea(
@@ -708,7 +706,7 @@ class _PlayerCardState extends State<PlayerCard> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.travel_explore_rounded),
                   title: const Text('Cari subtitle online'),
-                  subtitle: const Text('Jimaku & Kitsunekko, lampirkan satu ketukan'),
+                  subtitle: const Text('Cari judul dan pilih episode'),
                   onTap: () {
                     Navigator.of(context).pop();
                     widget.state.showSubtitleSearchSheet();
@@ -852,8 +850,7 @@ class _PlayerCardState extends State<PlayerCard> {
       widget.state.selectedToken != null &&
       (widget.state.lookupLoading || widget.state.selectedLookup != null);
 
-  /// Bare video surface without HUD chrome — used by the floating window (PiP)
-  /// and the portrait top viewport, where full controls must stay hidden.
+  /// Bare video surface for PiP.
   /// Returns the shared persistent surface so the native view survives reparenting.
   Widget _videoSurfaceOnly() {
     final uri = widget.state.mediaUri;
@@ -863,7 +860,7 @@ class _PlayerCardState extends State<PlayerCard> {
         alignment: Alignment.center,
         child: const Text(
           'Open a local video to start immersion.',
-          style: TextStyle(color: _muted),
+          style: TextStyle(color: Colors.white70),
         ),
       );
     }
@@ -872,6 +869,7 @@ class _PlayerCardState extends State<PlayerCard> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = _paletteOf(context);
     final uri = widget.state.mediaUri;
     final activeCue = widget.state.currentCue;
     final activeController = controller;
@@ -892,23 +890,21 @@ class _PlayerCardState extends State<PlayerCard> {
                     : widget.state.seekIntervalMs,
               );
             },
-      child: LayoutBuilder(
+      // Letterbox bars stay black in both themes.
+      child: ColoredBox(color: Colors.black, child: LayoutBuilder(
         builder: (context, constraints) => Stack(
           fit: StackFit.expand,
           children: [
             if (uri == null)
-              Container(
-                color: Colors.black,
-                child: const Center(
+              const Center(
                   child: Text(
                     'Open a local video to start immersion.',
-                    style: TextStyle(color: _muted),
+                    style: TextStyle(color: Colors.white70),
                   ),
-                ),
               )
             else
               _persistentSurface(uri),
-            if (uri != null)
+            if (uri != null && !_controlsLocked && widget.state.playerOrientation != 'portrait')
               Positioned.fill(
                 child: PlayerHud(
                   visibility: hud,
@@ -928,7 +924,11 @@ class _PlayerCardState extends State<PlayerCard> {
                     builder: (context, positionMs, _) {
                       final cues = widget.state.activeCuesFor(positionMs);
                       if (cues.isEmpty) return const SizedBox.shrink();
-                      return Column(
+                      return ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: constraints.maxHeight * (1 - widget.state.subtitleBottomPadding)),
+                        child: FittedBox(fit: BoxFit.scaleDown, alignment:Alignment.bottomCenter,child:SizedBox(
+                          width: (constraints.maxWidth - 28).clamp(1.0,double.infinity),
+                          child:Column(
                         key: const Key('subtitle-cue-stack'),
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -943,7 +943,7 @@ class _PlayerCardState extends State<PlayerCard> {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: Colors.white,
-                                  fontSize: 20 * widget.state.subtitleScale,
+                                  fontSize: (widget.state.playerOrientation == 'portrait' ? 16.0 : 20.0) * widget.state.subtitleScale,
                                   fontWeight: FontWeight.w700,
                                   shadows: const [
                                     Shadow(color: Colors.black, blurRadius: 6),
@@ -956,37 +956,19 @@ class _PlayerCardState extends State<PlayerCard> {
                               ),
                             ),
                         ],
-                      );
+                      ))));
                     },
-                  ),
-                ),
-              ),
-            if (_controlsLocked)
-              Positioned.fill(
-                child: ColoredBox(
-                  color: Colors.transparent,
-                  child: Align(
-                    alignment: Alignment.topRight,
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: IconButton.filled(
-                        key: const Key('player-unlock'),
-                        tooltip: 'Buka kontrol',
-                        onPressed: _toggleControlsLock,
-                        icon: const Icon(Icons.lock),
-                      ),
-                    ),
                   ),
                 ),
               ),
           ],
         ),
-      ),
+      )),
     );
 
     // HUD-less control stack. The video surface is embedded here only when this
     // PlayerCard is its sole host (landscape immersion / inline card). In fullscreen
-    // portrait the top viewport already shows _videoSurfaceOnly(); embedding a second
+    // portrait the top viewport already hosts playerSurface; embedding a second
     // AndroidView here is exactly what produced the ghost frame on rotation.
     final surfaceInControls = widget.fullscreen &&
         !widget.state.pipMode &&
@@ -1019,9 +1001,9 @@ class _PlayerCardState extends State<PlayerCard> {
                   Text(
                     formatTime(positionMs),
                     key: const Key('player-position-label'),
-                    style: const TextStyle(
-                      color: _muted,
-                      fontFeatures: [FontFeature.tabularFigures()],
+                    style: TextStyle(
+                      color: palette.textMuted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   Expanded(
@@ -1038,9 +1020,9 @@ class _PlayerCardState extends State<PlayerCard> {
                   Text(
                     formatTime(durationMs),
                     key: const Key('player-duration-label'),
-                    style: const TextStyle(
-                      color: _muted,
-                      fontFeatures: [FontFeature.tabularFigures()],
+                    style: TextStyle(
+                      color: palette.textMuted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
@@ -1120,7 +1102,7 @@ class _PlayerCardState extends State<PlayerCard> {
                 ),
                 IconButton(
                   tooltip: 'Subtitle tracks',
-                  onPressed: activeController == null ? null : _showTrackSheet,
+                  onPressed: _showTrackSheet,
                   icon: const Icon(Icons.subtitles_outlined),
                 ),
                 IconButton(
@@ -1146,22 +1128,12 @@ class _PlayerCardState extends State<PlayerCard> {
                   icon: const Icon(Icons.tune),
                 ),
                 IconButton(
-                  tooltip: 'Aspect ratio ${snapshot.resizeMode}',
-                  onPressed: activeController == null
-                      ? null
-                      : () async {
-                          await activeController.cycleResizeMode();
-                          await _poll();
-                        },
-                  icon: const Icon(Icons.aspect_ratio),
-                ),
-                IconButton(
                   key: const Key('ab-repeat-button'),
                   tooltip: _repeatEndMs == null
                       ? 'Atur A-B repeat'
                       : 'A-B ${formatTime(_repeatStartMs!)}–${formatTime(_repeatEndMs!)}',
                   onPressed: activeController == null ? null : _showRepeatSheet,
-                  color: _repeatEndMs == null ? null : _mint,
+                  color: _repeatEndMs == null ? null : palette.accent,
                   icon: const Icon(Icons.repeat),
                 ),
                 if (widget.fullscreen)
@@ -1199,13 +1171,7 @@ class _PlayerCardState extends State<PlayerCard> {
                         : () async {
                             final accepted = await widget.state.enterPipMode();
                             if (!accepted && context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Jendela mengambang tidak didukung perangkat ini.',
-                                  ),
-                                ),
-                              );
+                              widget.state.showNotice('PiP tidak tersedia.');
                             }
                           },
                     icon: const Icon(Icons.picture_in_picture_alt),
@@ -1228,9 +1194,9 @@ class _PlayerCardState extends State<PlayerCard> {
         if (!widget.fullscreen) ...[
           const SizedBox(height: 8),
           if (activeCue == null)
-            const Text(
+            Text(
               'Tidak ada subtitle aktif pada posisi ini.',
-              style: TextStyle(color: _muted),
+              style: TextStyle(color: palette.textMuted),
             )
           else
             SubtitleTokens(
@@ -1256,7 +1222,7 @@ class _PlayerCardState extends State<PlayerCard> {
             fit: StackFit.expand,
             children: [
               Positioned.fill(child: _videoSurfaceOnly()),
-              Positioned(
+              if (_subtitleRendererExternal) Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
@@ -1318,50 +1284,52 @@ class _PlayerCardState extends State<PlayerCard> {
             aiSection: _aiSection(),
           ),
           child: ColoredBox(
-            color: Colors.black,
-            child: SafeArea(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  // The box follows the chosen ratio: `auto` uses the decoded
-                  // frame size (4:3 anime stays 4:3, a 9:16 clip is not forced
-                  // into 16:9), presets override it. Height stays capped so
-                  // controls + transcript keep room on short viewports.
-                  final double aspect = effectiveVideoAspect(
-                    widget.state.videoAspectMode,
-                    videoWidth: snapshot.videoWidth,
-                    videoHeight: snapshot.videoHeight,
-                  );
-                  final double heightCap = constraints.maxHeight *
-                      (aspect < 1 ? 0.55 : 0.42);
-                  final double videoHeight = (constraints.maxWidth / aspect)
-                      .clamp(0.0, heightCap);
-                  return Column(
-                    children: [
-                      SizedBox(
-                        key: const Key('portrait-video-viewport'),
-                        height: videoHeight,
-                        width: double.infinity,
-                        child: _videoSurfaceOnly(),
-                      ),
-                      Container(
-                        color: Colors.black,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: playerAndControls,
-                      ),
-                      Expanded(
-                        child: PortraitTranscriptFeed(
-                          key: const Key('portrait-transcript-feed'),
-                          state: widget.state,
-                          onSeek: (positionMs) {
-                            activeController?.seekTo(positionMs);
-                            widget.state.positionNotifier.value = positionMs;
-                            widget.state.updateCueForPosition(positionMs);
-                          },
+            color: palette.canvas,
+            child: _lockOverlay(
+              SafeArea(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    // The box follows the chosen ratio: `auto` uses the decoded
+                    // frame size (4:3 anime stays 4:3, a 9:16 clip is not forced
+                    // into 16:9), presets override it. Height stays capped so
+                    // controls + transcript keep room on short viewports.
+                    final double aspect = effectiveVideoAspect(
+                      widget.state.videoAspectMode,
+                      videoWidth: snapshot.videoWidth,
+                      videoHeight: snapshot.videoHeight,
+                    );
+                    final double heightCap = constraints.maxHeight *
+                        (aspect < 1 ? 0.55 : 0.42);
+                    final double videoHeight = (constraints.maxWidth / aspect)
+                        .clamp(0.0, heightCap);
+                    return Column(
+                      children: [
+                        SizedBox(
+                          key: const Key('portrait-video-viewport'),
+                          height: videoHeight,
+                          width: double.infinity,
+                          child: playerSurface,
                         ),
-                      ),
-                    ],
-                  );
-                },
+                        const SizedBox(height: 4),
+                        Expanded(
+                          child: PortraitTranscriptFeed(
+                            key: const Key('portrait-transcript-feed'),
+                            state: widget.state,
+                            onSeek: (positionMs) {
+                              activeController?.seekTo(positionMs);
+                              widget.state.positionNotifier.value = positionMs;
+                              widget.state.updateCueForPosition(positionMs);
+                            },
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: playerAndControls,
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
           ),
@@ -1384,10 +1352,10 @@ class _PlayerCardState extends State<PlayerCard> {
         child: SizedBox(
           height: screen.height,
           child: ColoredBox(
-            color: Colors.black,
+            color: palette.canvas,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: playerAndControls,
+              child: _lockOverlay(playerAndControls),
             ),
           ),
         ),
@@ -1416,7 +1384,7 @@ class _PlayerCardState extends State<PlayerCard> {
   /// The "AI Explain" block bound to the active subtitle line, shown inside
   /// the tap-to-lookup dictionary sheet.
   Widget? _aiSection() {
-    final SubtitleCue? cue = widget.state.currentCue;
+    final SubtitleCue? cue = widget.state.lookupCue ?? widget.state.currentCue;
     if (cue == null) return null;
     return AiExplainSection(
       sentence: cue.text,

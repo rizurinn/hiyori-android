@@ -133,6 +133,7 @@ class PlayerHud extends StatelessWidget {
                         key: const Key('player-play-toggle'),
                         tooltip: playing ? 'Jeda' : 'Putar',
                         iconSize: 38,
+                        color: Theme.of(context).colorScheme.onPrimary,
                         onPressed: onTogglePlay,
                         icon: Icon(playing ? Icons.pause : Icons.play_arrow),
                       ),

@@ -56,7 +56,6 @@ class SubtitleWebClientTest {
             connectTimeoutMs = 2_000,
             readTimeoutMs = readTimeoutMs,
             jimakuBaseUrl = "http://127.0.0.1:$port",
-            kitsunekkoBaseUrl = "http://127.0.0.1:$port",
         )
 
     private fun respond(exchange: HttpExchange, status: Int, body: ByteArray, contentType: String = "text/plain") {
@@ -67,14 +66,6 @@ class SubtitleWebClientTest {
 
     private fun respond(exchange: HttpExchange, status: Int, body: String) =
         respond(exchange, status, body.toByteArray(Charsets.UTF_8), "text/html; charset=utf-8")
-
-    private val kitsunekkoHtml = """
-        <html><body>
-        <a href="/subtitles/japanese/Spy%20x%20Family/">Spy x Family</a><br>
-        <a href="/subtitles/japanese/Frieren/">Sousou no Frieren</a><br>
-        <a href="/subtitles/japanese/Akebi-chan/">Akebi-chan no Sailor-fuku</a>
-        </body></html>
-    """.trimIndent()
 
     // --- Jimaku search + file fetch ---------------------------------------
 
@@ -111,81 +102,13 @@ class SubtitleWebClientTest {
         assertTrue(hit.isJapanese)
     }
 
-    // --- Fallthrough between sources ---------------------------------------
-
     @Test
-    fun `falls through to kitsunekko when jimaku fails with an http error`() {
-        route("/api/entries/search") { respond(it, 500, "boom") }
-        route("/dirlist.php") { respond(it, 200, kitsunekkoHtml) }
-
-        val hits = client().search("Spy x Family")
-
-        assertEquals(1, hits.size)
-        assertEquals("kitsunekko", hits.single().source)
-        assertEquals("Spy x Family", hits.single().entryName)
-        assertEquals("ja", hits.single().language)
-    }
-
-    @Test
-    fun `empty jimaku key skips jimaku cleanly and returns kitsunekko hits`() {
-        route("/api/entries/search") { respond(it, 401, "missing api key") }
-        route("/dirlist.php") { respond(it, 200, kitsunekkoHtml) }
-
-        val hits = client(apiKey = "  ").search("Spy x Family")
-
-        assertEquals(1, hits.size)
-        assertEquals("kitsunekko", hits.single().source)
-        assertEquals("Spy x Family", hits.single().entryName)
-        assertTrue(
-            "Jimaku endpoint must not be called without a key: $requests",
-            requests.none { it.startsWith("/api/entries/search") },
-        )
-        assertEquals(1, requests.size)
-        assertTrue(requests.single().startsWith("/dirlist.php"))
-    }
-
-    @Test
-    fun `falls through to kitsunekko when jimaku returns an empty list`() {
-        route("/api/entries/search") { respond(it, 200, "[]") }
-        route("/dirlist.php") { respond(it, 200, kitsunekkoHtml) }
-
-        val hits = client().search("Frieren")
-
-        assertEquals(1, hits.size)
-        assertEquals("kitsunekko", hits.single().source)
-        assertEquals("Sousou no Frieren", hits.single().entryName)
-    }
-
-    @Test
-    fun `still returns kitsunekko hits when jimaku answers with malformed json`() {
-        route("/api/entries/search") { respond(it, 200, "<html>not json</html>") }
-        route("/dirlist.php") { respond(it, 200, kitsunekkoHtml) }
-
-        val hits = client().search("Akebi")
-
-        assertEquals(1, hits.size)
-        assertEquals("kitsunekko", hits.single().source)
-    }
-
-    @Test
-    fun `reports a subtitle exception when both sources fail`() {
-        route("/api/entries/search") { respond(it, 503, "unavailable") }
-        route("/dirlist.php") { respond(it, 503, "unavailable") }
-
-        try {
-            client().search("whatever")
-            fail("Expected both failing sources to throw")
-        } catch (error: SubtitleWebException) {
-            assertEquals(SubtitleWebClient.CODE_HTTP, error.code)
-        }
-    }
-
-    @Test
-    fun `returns an empty list when both sources answer without matches`() {
-        route("/api/entries/search") { respond(it, 200, "[]") }
-        route("/dirlist.php") { respond(it, 200, "<html><a href=\"/subtitles/japanese/Other/\">Other</a></html>") }
-
-        assertTrue(client().search("Nonexistent").isEmpty())
+    fun `jimaku query forwards episode and reports quota failures`() {
+        route("/api/entries/search") { respond(it, 200, """[{"id":7,"name":"TV"}]""") }
+        route("/api/entries/7/files") { respond(it, 429, "") }
+        val error = runCatching { client("test").searchJimaku("TV", 2) }.exceptionOrNull()
+        assertTrue(requests.contains("/api/entries/7/files?episode=2"))
+        assertTrue(error is SubtitleWebException && error.message.orEmpty().contains("429"))
     }
 
     // --- Malformed payloads -------------------------------------------------
@@ -203,13 +126,6 @@ class SubtitleWebClientTest {
     }
 
     @Test
-    fun `kitsunekko search over malformed html yields no hits`() {
-        route("/dirlist.php") { respond(it, 200, "<<>> not html at all") }
-
-        assertTrue(client().searchKitsunekko("anything").isEmpty())
-    }
-
-    @Test
     fun `jimaku entries without an id are skipped`() {
         route("/api/entries/search") {
             respond(it, 200, """[{"japanese_name":"no id here"},{"id":0},{"id":2,"english_name":"Broken"}]""")
@@ -224,13 +140,13 @@ class SubtitleWebClientTest {
 
     @Test
     fun `surfaces a timeout code when the provider hangs`() {
-        route("/dirlist.php") {
+        route("/api/entries/search") {
             Thread.sleep(4_000)
-            respond(it, 200, kitsunekkoHtml)
+            respond(it, 200, "[]")
         }
 
         try {
-            client(readTimeoutMs = 500).searchKitsunekko("slow")
+            client(readTimeoutMs = 500).searchJimaku("slow")
             fail("Expected a timeout")
         } catch (error: SubtitleWebException) {
             assertEquals(SubtitleWebClient.CODE_TIMEOUT, error.code)
@@ -346,6 +262,23 @@ class SubtitleWebClientTest {
         assertTrue(extracted.any { it.name.endsWith(".srt") })
         assertFalse(archive.exists())
         directory.deleteRecursively()
+    }
+
+    @Test fun `zip expansion is bounded and abandoned packs are removed`() {
+        val dir = java.nio.file.Files.createTempDirectory("hiyori-pack").toFile()
+        try {
+            val archive = File(dir,"season.zip")
+            java.util.zip.ZipOutputStream(archive.outputStream()).use { zip ->
+                repeat(2) { ep ->
+                    zip.putNextEntry(java.util.zip.ZipEntry("ep$ep.srt"))
+                    zip.write(ByteArray(11 * 1024 * 1024))
+                    zip.closeEntry()
+                }
+            }
+            val failure = runCatching { client().extractSubtitles(archive, dir) }.exceptionOrNull()
+            assertTrue(failure is SubtitleWebException && failure.code == SubtitleWebClient.CODE_TOO_LARGE)
+            assertTrue(dir.listFiles()!!.isEmpty())
+        } finally { dir.deleteRecursively() }
     }
 
     @Test

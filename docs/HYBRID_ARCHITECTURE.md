@@ -29,7 +29,7 @@ App-scoped request/response methods:
 | `pickVideo` | Flutter → Android | Open Android's `video/*` picker and retain read permission where available |
 | `pickSubtitle` | Flutter → Android | Open the subtitle picker and parse SRT, WebVTT, ASS, or SSA for the requested study language |
 | `parseSubtitle` | Flutter → Android | Re-read a retained subtitle URI for another language, primarily Japanese/Mandarin style switching in JPSC/JPCH scripts |
-| `openSubtitleSearch` | Flutter → Android | Open Nekomoe, Jimaku, or Kitsunekko in the user's browser; Hiyori does not scrape or redistribute subtitle files |
+| `openSubtitleSearch` | Flutter → Android | Open Nekomoe or Jimaku in the user's browser; Hiyori does not scrape or redistribute subtitle files |
 | `tokenize` | Flutter → Android | Tokenise one subtitle string with the selected fallback language engine |
 | `lookup` | Flutter → Android | Look up a token and return reading, meanings, and tags |
 | `saveCard` | Flutter → Android | Merge one mining card into persistent alpha storage |

@@ -20,9 +20,6 @@ class MainActivity : FlutterActivity() {
     private var nativeBridge: HiyoriNativeBridge? = null
     private var systemChannel: MethodChannel? = null
 
-    /// Mirrors the player's playing state so auto-PiP only fires for active video.
-    private var playbackActive = false
-
     /// Mirrors the active video's aspect ratio so the PiP window never letterboxes or tears.
     private var videoAspectRatio: Rational? = null
 
@@ -50,11 +47,6 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "enterPipMode" -> result.success(enterPipMode())
-                    "setPlaybackActive" -> {
-                        playbackActive = call.argument<Boolean>("active") == true
-                        refreshPipParams()
-                        result.success(null)
-                    }
                     "updatePipAspectRatio" -> {
                         val width = call.argument<Int>("width") ?: 0
                         val height = call.argument<Int>("height") ?: 0
@@ -81,11 +73,9 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
-    /// Android 12+ auto-enter PiP: params are rebuilt whenever playback state or the video
-    /// aspect ratio changes, so leaving the app drops a playing video into the floating
-    /// window natively (no onUserLeaveHint) and resizes without tearing.
+    // Home backgrounds the activity. Only the player's PiP button may enter PiP.
     private fun pipParams(): PictureInPictureParams = PictureInPictureParams.Builder()
-        .setAutoEnterEnabled(playbackActive)
+        .setAutoEnterEnabled(false)
         .setSeamlessResizeEnabled(true)
         .apply { videoAspectRatio?.let { setAspectRatio(it) } }
         .build()

@@ -51,11 +51,11 @@ class DictionaryDao(private val db: SQLiteDatabase) : DictionaryTermSink {
     }
 
     fun configurePragmas() {
-        db.execSQL("PRAGMA journal_mode=WAL")
+        db.enableWriteAheadLogging()
         db.execSQL("PRAGMA synchronous=NORMAL")
         db.execSQL("PRAGMA cache_size=-4000")
         db.execSQL("PRAGMA temp_store=MEMORY")
-        db.execSQL("PRAGMA foreign_keys=ON")
+        db.setForeignKeyConstraintsEnabled(true)
     }
 
     fun dictionaries(): List<DictionaryInfo> {

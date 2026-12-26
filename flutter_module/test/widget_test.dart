@@ -391,13 +391,13 @@ void main() {
       containsAllInOrder(<String>['setFullscreen', 'setPreferredOrientation']),
     );
 
+    expect(await state.enterPipMode(), isFalse);
+    state.mediaUri = 'content://video/1';
     expect(await state.enterPipMode(), isTrue);
     expect(state.pipMode, isTrue);
 
-    calls.clear();
-    await state.setPlaybackActive(true);
-    expect(calls.single.method, 'setPlaybackActive');
-    expect(calls.single.arguments, <String, Object?>{'active': true});
+    expect(calls.where((call) => call.method == 'enterPipMode'), hasLength(1));
+    expect(calls.any((call) => call.method == 'setPlaybackActive'), isFalse);
 
     // Native exit event restores the full HUD.
     await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -629,7 +629,7 @@ void main() {
     },
   );
 
-  testWidgets('subtitle sources card saves Jimaku key and Kitsunekko mirror', (
+  testWidgets('subtitle sources card saves the Jimaku key', (
     tester,
   ) async {
     final calls = <MethodCall>[];
@@ -639,7 +639,6 @@ void main() {
           if (call.method == 'getSubtitleSourceSettings') {
             return <String, Object?>{
               'jimakuApiKeySet': false,
-              'kitsunekkoBaseUrl': AppState.defaultKitsunekkoBaseUrl,
             };
           }
           if (call.method == 'saveSubtitleSourceSettings') {
@@ -647,7 +646,6 @@ void main() {
             final key = args['jimakuApiKey']?.toString() ?? '';
             return <String, Object?>{
               'jimakuApiKeySet': key.isNotEmpty,
-              'kitsunekkoBaseUrl': args['kitsunekkoBaseUrl']?.toString(),
             };
           }
           return null;
@@ -678,21 +676,9 @@ void main() {
       find.byKey(const Key('jimaku-api-key-field')),
     );
     expect(keyField.obscureText, isTrue);
-    expect(
-      tester
-          .widget<TextField>(find.byKey(const Key('kitsunekko-url-field')))
-          .controller!
-          .text,
-      AppState.defaultKitsunekkoBaseUrl,
-    );
-
     await tester.enterText(
       find.byKey(const Key('jimaku-api-key-field')),
       'jmk-test-key',
-    );
-    await tester.enterText(
-      find.byKey(const Key('kitsunekko-url-field')),
-      'https://mirror.example/dirlist.php',
     );
     await tester.ensureVisible(find.byKey(const Key('subtitle-sources-save')));
     await tester.tap(find.byKey(const Key('subtitle-sources-save')));
@@ -703,9 +689,7 @@ void main() {
     );
     final args = (save.arguments as Map).cast<String, Object?>();
     expect(args['jimakuApiKey'], 'jmk-test-key');
-    expect(args['kitsunekkoBaseUrl'], 'https://mirror.example/dirlist.php');
     expect(state.jimakuApiKeySet, isTrue);
-    expect(state.kitsunekkoBaseUrl, 'https://mirror.example/dirlist.php');
     expect(
       find.text('Pengaturan subtitle online berhasil disimpan'),
       findsOneWidget,

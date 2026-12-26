@@ -24,6 +24,9 @@
 | **P6** | Network Fix, Portrait/Landscape/PiP Player, Smooth Settings & Multi-Platform AI | `COMPLETE` | `PASS` — 2026-12-15: verification gate + APK size recorded in the Phase 6 log entry below |
 | **P7** | Android 12–16 (API 31–36) Modernization, Rotation State, Network Fix & Instant Library Sync | `COMPLETE` | `PASS` — 2026-12-15: `flutter test` 154/154, JVM 173/0f/6s, lint 0e/43w, APK 171,483,190 bytes (−15.1 MB vs P6) |
 | **P8** | Portrait-First Transcript Player, Subtitle Overlap/PiP/Timestamp Fixes, Subtitle API Settings & README Update | `COMPLETE` | `PASS` — 2026-12-17: `flutter test` 160/160, JVM 176/0f/6s, lint 0e/44w, APK 195,812,792 bytes |
+| **alpha03** | AI profile validation, status reporting and subtitle QA | `DEVICE QA PENDING` | Debug gate passed and signed release rebuilt 2026-12-26. |
+| **alpha04** | Phone feedback: light-theme player, AI profiles, catalogue speed, transcript follow | `PHONE CONFIRMED` (follow button: emulator only) | Gate passed 2026-12-26, signed release built |
+| **alpha05** | Real file names for picked videos; emulator QA in the box | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 
 ## Phase 1: Audit, Asset Slimming & Docs Reset
 - [x] Rewrite `CLAUDE.md` for the v2.0 video-player-first / hybrid online-offline architecture (done in `0b8e2d8`).
@@ -126,6 +129,34 @@ Driven by real-device QA on the Galaxy A05s (Android 15): portrait-first study l
 # v2.0 Execution Log
 
 > One entry per verified task. Quote the exact command and its result, or label the result `Not verified:`.
+
+### [2026-12-26] — 0.7.0-alpha05 · Emulator QA inside the box
+
+- User confirmed alpha04 on the phone: custom AI platform is kept and works, light player, fast first search.
+- Emulator without KVM works: `/workspace/hiyori-emu/boot.sh` (Android 12, API 31, about 3 minutes; `ANDROID_I_WANT_MY_TCG=yes`, 20x ANR limit). Use the release APK for flows; the debug APK is very slow but accepts a debugger (`am start -D`, `adb forward tcp:8700 jdwp:<pid>`, breakpoint hit in `HiyoriNativeBridge.bootstrapPayload`). The box has 8 GB RAM: do not run Gradle or Android Studio next to the emulator (it was OOM-killed once).
+- [x] Found there and fixed: videos picked from Recent/Videos were titled by URI id ("video:18"), which also broke the subtitle query and episode guess. The provider's file name is used now; old entries heal when opened.
+- Verified on the emulator: SAF pick, playback, SRT import, offline readings, cue sync, follow button, landscape, light theme, position and subtitle kept after a hard kill, update install over alpha04.
+- Not covered there: internet (no route from the emulator), PiP, AnkiDroid, audio, 60 fps, ASS file.
+- Gate (`/workspace/hiyori-qa15/`): analyze clean, Flutter 215 passed, Gradle debug + JVM tests + lint successful, wiring 4 passed. Release versionCode 11, 78286618 bytes, SHA-256 `2d4d40ec8f9c21f11050b84899bffeda6a4b78954dc7e2f0a82b045a398a80f5`.
+
+### [2026-12-26] — 0.7.0-alpha04 · Phone feedback on alpha03
+
+- User confirmed on the phone: AJATT subtitles load and the portrait subtitle view looks right.
+- [x] Custom AI platform vanished after leaving Settings: the editor only changed the on-screen draft. Add, edit, toggle, reorder and delete now persist at once; the editor refuses incomplete platforms; delete asks first.
+- [x] Player chrome was hard-coded dark. Portrait and landscape controls, transcript and sheets now use the app palette; the video area and PiP stay black.
+- [x] Slow first search: the 3.7 MB AJATT page was re-parsed on every app start. The parsed index is stored instead, loaded in the background at bootstrap and served while stale. JVM interpreter mode, no network: restart 4310 ms to 307 ms (5162 titles, identical results). Not measured on a phone.
+- [x] Transcript: dragging pauses auto-follow; "Ke subtitle saat ini" jumps back and resumes.
+- [x] Kitsunekko source removed (unreachable for the user). AJATT still downloads from the Ajatt-Tools GitHub mirror.
+- Gate (`/workspace/hiyori-qa14/`): analyze clean; Flutter 215 passed; JVM 174 passed, 6 BundledLexiconTest skipped (Kitsunekko tests removed); lint 0 errors / 47 warnings; wiring 4 passed. Release: versionCode 10, 78286618 bytes, SHA-256 `3185ea6ca9cfbc0c7ec72b422851498cbae725035b667b47059f2525cf440dc5`, same certificate.
+- [ ] Not verified: the changes above on a physical phone.
+
+### [2026-12-26] — 0.7.0-alpha03 · AI settings and subtitle QA
+
+- [x] Reproduced and fixed successful HTTP 201 reported as 200, stale saved-key state after endpoint edits, and a false confirmation on failed save. Active profiles must be configured before native persistence. Tested via loopback HTTP and Flutter widgets, not a live AI provider.
+- [x] SRT/ASS overlay, Off and reselect in portrait and landscape (simulated surface). Live AJATT Part 2 catalogue: 34 files; Flutter panel with live names: 2 for Ep. 1, 34 when cleared. Native parser: 483 ASS / 336 SRT cues for Ep. 1.
+- Debug gate (`/workspace/hiyori-qa13.I3HSh2/final-*.log`): `flutter analyze --no-pub` — `No issues found!`; `flutter test --no-pub -r expanded` — `00:23 +211: All tests passed!`; `flutter build aar --debug --no-pub` — `✓ Built build/host/outputs/repo`; `HIYORI_LIVE_TESTS=1 ./gradlew --offline :app:assembleDebug :app:testDebugUnitTest --rerun :app:lintDebug --max-workers=2` — `BUILD SUCCESSFUL in 18s` (189 passed, 6 BundledLexiconTest skipped; lint 0 errors / 48 warnings); `python3 tools/test_android_wiring.py` — `Ran 4 tests in 1.188s`, `OK`.
+- [ ] Not verified: physical Android playback/SAF, offline reopen, transcript timing and both 9Router test buttons on device. No device attached.
+- Release rebuilt from the same sources: `:app:assembleRelease` — `BUILD SUCCESSFUL`, 78,303,002 bytes, SHA-256 `1e7e57616f83ec3c28e1061b5e564ba28c4433fa7df54e13f5d1af822e3fe0e6`, same signing certificate and versionCode 9. A stale incremental cache first failed `compileReleaseKotlin`; `./gradlew :app:compileReleaseKotlin --rerun` cleared it.
 
 ### [2026-12-14] — Phase 4: AI Contextual Translation & Sentence Breakdown
 

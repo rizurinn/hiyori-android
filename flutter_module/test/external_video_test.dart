@@ -160,10 +160,11 @@ void main() {
       calls.add(call);
       if (call.method == 'searchSubtitles') {
         return <Object?>[<String, Object?>{
-          'source': 'kitsunekko',
+          'source': 'ajatt',
           'entryName': 'Spy x Family',
           'fileName': 'Spy x Family',
-          'url': 'https://kitsunekko.net/dirlist.php?dir=subtitles%2Fjapanese%2FSpy+x+Family%2F',
+          'url': 'https://subtitles.ajatt.top/anime_tv/spy.html',
+          'isDirectory': true,
           'isArchive': false,
           'language': 'ja',
         }];

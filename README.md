@@ -9,16 +9,16 @@ The app uses a **hybrid online/offline** architecture on **Android 12 through An
 ```text
 Flutter / Dart (flutter_module)
 ├── Video Library / Recent playback / Saved Cards / Settings
-├── Portrait transcript reader + Landscape fullscreen + Auto-PiP HUD
+├── Portrait transcript reader + Landscape fullscreen + Manual PiP HUD
 ├── Tap-to-lookup dictionary sheet + AI explanation tab
 └── Online subtitle search sheet
         │ MethodChannel: dev.rizurinn.hiyori/app
         │ MethodChannel: dev.rizurinn.hiyori/system (orientation, PiP)
         ▼
 Kotlin Android host (app)
-├── MainActivity (API 31+ auto-PiP via PictureInPictureParams, insets controller)
+├── MainActivity (API 31+ manual PiP via PictureInPictureParams, insets controller)
 ├── HiyoriNativeBridge (SAF pickers, subtitle persistence, HTTP clients, Anki, settings)
-│   ├── SubtitleWebClient + SubtitleDnsFallback (Jimaku REST, Kitsunekko, DoH fallback)
+│   ├── AjattCatalog + SubtitleWebClient (AJATT, Jimaku REST)
 │   ├── AiTranslationClient + AiCacheDb (Gemini, OpenAI-compatible, SQLite cache)
 │   ├── MediaSource / LocalStore (durable library + subtitles + preferences)
 │   └── AnkiDroidApi + AnkiMediaExtractor (audio clip + video frame)
@@ -31,26 +31,26 @@ The app is SAF-based (no broad storage permissions) and declares only `INTERNET`
 
 ### Player and transcript
 
-- Opens local videos from the Library in **Portrait first**, with a 16:9 viewport, compact transport controls and a synchronized, auto-scrolling interactive transcript below.
-- Transcript rows show a clickable `mm:ss` timestamp badge (tap to seek), Japanese tokens with furigana above kanji (toggle **Furigana / Kana / Romaji** readings), tap-to-lookup into the dictionary and AI sheet, and AI translation previews once a line has been translated. The active row is highlighted and kept in view.
+- Opens local videos from the Library in **Portrait first**, with video on top, a synchronized transcript in the middle and transport controls at the bottom.
+- Transcript rows show a clickable `mm:ss` timestamp badge (tap to seek), Japanese tokens with furigana above kanji (toggle **Furigana + Romaji / Kana / Romaji** readings), tap-to-lookup into the dictionary and AI sheet, and AI translation previews once a line has been translated. The active row is highlighted and kept in view.
 - Rotate to **Landscape fullscreen** at any time; one persistent video surface is kept across Portrait / Landscape / PiP so playback never restarts or leaves a ghost frame.
-- **Android 12+ Auto-PiP**: entering Picture-in-Picture renders the video full-bleed with a compact subtitle scrim inside the lower edge of the frame (hidden when no cue is active).
-- ExoPlayer's built-in `SubtitleView` is disabled so embedded MKV softsubs never double-render underneath Hiyori's interactive overlay; concurrent cues stack vertically in a Column.
+- **Android 12+ manual PiP**: Home backgrounds the app. Pressing the player’s PiP button renders the video full-bleed with a compact subtitle scrim inside the lower edge of the frame (hidden when no cue is active).
+- Imported SRT, VTT, SSA and ASS tracks are rendered from parsed cues in Flutter, independently of native track discovery. Media3 renders selected embedded tracks. Off hides the video overlay without losing the imported transcript.
 - Live position and duration from a 200 ms native progress ticker drive the clock and slider (including after ready, seek, rotation and PiP changes).
-- Controls: play/pause, previous/next cue, configurable seek interval, speed, volume/mute, Fit/Zoom/Fill resize, A-B repeat, subtitle offset, subtitle size/position, control lock.
+- Controls: play/pause, previous/next cue, configurable seek interval, speed, volume/mute, aspect presets in Settings, A-B repeat, subtitle offset, subtitle size/position, control lock. While locked, the top-right unlock icon hides after three seconds. Tap that spot to reveal it and tap again to unlock, or use Back.
 
 ### Subtitles
 
 - External `.srt`, `.ass`/`.ssa`, and `.vtt` import via SAF and online download.
 - Attached subtitles are copied into `filesDir/subtitles/<sourceId>_<filename>` and the durable path is stored on the library entry, so the subtitle is reloaded automatically after an app restart. The attached subtitle name is shown on the Library card.
-- **Online subtitle search** (Jimaku + Kitsunekko) with parallel requests, DNS-over-HTTPS fallback, timeouts and source-specific error messages.
-- **Online Subtitle Sources** settings card: password-masked **Jimaku API Key** (obtain one free at jimaku.cc) and an optional **Kitsunekko Base URL / mirror** (default `https://kitsunekko.net/dirlist.php?dir=subtitles%2Fjapanese%2F`). With a blank Jimaku key, search skips Jimaku cleanly, shows a non-blocking hint banner, and still returns Kitsunekko results.
+- **Online subtitle search:** AJATT anime catalogue (no account; the index loads in the background at startup and is refreshed after six hours) and Jimaku (optional personal API key). Queries run independently; error or delay from one source does not block the rest. Open a title, then tap a file. The episode field filters files by number. Clear it to reveal unknown or alternate numbering.
+- Multi-file ZIPs prompt for one episode before linking. New downloads must parse successfully before replacing a library link. See [source guide](docs/SUBTITLE_PROVIDER_PLAN.md) for limitations and the device checklist.
 
 ### Dictionary and study tools
 
-- On-demand **Resource Manager** in Settings to download `jmdict` SQLite and IPADIC lexicon packs, or import Yomichan `.zip` dictionaries into app storage. No large dictionary blobs are bundled in the APK.
+- Japanese readings use Kuromoji IPADIC 0.9.0, loaded on first use. Its dictionary is included offline (see META-INF/NOTICE.md and LICENSE.md); readings for names or unusual words may be incomplete. Import a Yomichan dictionary in Settings for definitions.
 - IPADIC morphological segmentation, deinflection, SQLite FTS4 dictionary lookups, furigana and pitch-accent rendering.
-- **BYOK AI translation and grammar breakdown** supporting Google Gemini and OpenAI-compatible endpoints (editable Custom Base URL, so OpenRouter, DeepSeek, Groq or local Ollama work). Multiple provider profiles with automatic fallback, **Tes Respons** connection test, and SQLite caching of answers for instant offline reuse.
+- **BYOK AI translation and grammar breakdown** supporting Google Gemini and OpenAI-compatible endpoints (editable Custom Base URL, so OpenRouter, DeepSeek, Groq or local Ollama work). For OpenAI-compatible chat, enter a host, `/v1` base or complete chat endpoint. Both test buttons block edits and show progress. Translation runs on request via **Terjemahkan**, not automatically. Multiple provider profiles with automatic fallback, **Tes Respons** connection test, and SQLite caching of answers for instant offline reuse.
 
 ### AnkiDroid sentence mining
 
@@ -72,7 +72,7 @@ Android configuration:
 - Application ID: `dev.rizurinn.hiyori`
 - Minimum Android: API 31 (Android 12)
 - Target / Compile SDK: API 36 (Android 16)
-- Version: `0.7.0-alpha01` (`versionCode 7`)
+- Version: `0.7.0-alpha05` (`versionCode 11`)
 
 Create `local.properties`:
 
@@ -95,6 +95,7 @@ flutter test
 flutter build aar --debug
 cd ..
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+python3 tools/test_android_wiring.py
 ./gradlew --stop
 ```
 
@@ -110,7 +111,7 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ```text
 app/src/main/java/dev/rizurinn/hiyori/
-├── MainActivity.kt                 (orientation, fullscreen, API 31+ auto-PiP)
+├── MainActivity.kt                 (orientation, fullscreen, API 31+ manual PiP)
 ├── data/
 │   ├── LocalStore.kt               (library sources, preferences, subtitle paths, AI/subtitle settings)
 │   ├── MediaSource.kt              (library entry model + JSON codec)

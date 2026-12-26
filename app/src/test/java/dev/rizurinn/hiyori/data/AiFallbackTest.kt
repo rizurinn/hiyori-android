@@ -22,6 +22,7 @@ class AiFallbackTest {
 
     private lateinit var server: HttpServer
     private var port: Int = 0
+    private val paths = CopyOnWriteArrayList<String>()
     private val requests: MutableList<String> = CopyOnWriteArrayList()
     private var statusHandler: (String) -> Int = { 200 }
 
@@ -57,9 +58,10 @@ class AiFallbackTest {
         server.createContext("/") { exchange ->
             // The OpenAI model rides in the POST body, so capture bodies, not paths.
             val request = exchange.requestBody.readBytes().toString(Charsets.UTF_8)
+            paths += exchange.requestURI.path
             requests += request
             val status = statusHandler(request)
-            if (status == 200) {
+            if (status in 200..299) {
                 val isGemini = exchange.requestURI.path.contains("/v1beta/models/")
                 val modelText = JSONObject()
                     .put("translation", "Dia sedang tidur.")
@@ -93,7 +95,7 @@ class AiFallbackTest {
                 }
                 val bytes = body.toString().toByteArray(Charsets.UTF_8)
                 exchange.responseHeaders.add("Content-Type", "application/json")
-                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.sendResponseHeaders(status, bytes.size.toLong())
                 exchange.responseBody.use { it.write(bytes) }
             } else {
                 exchange.sendResponseHeaders(status, -1)
@@ -227,5 +229,29 @@ class AiFallbackTest {
         assertEquals(original.model, decoded.model)
         assertEquals(original.baseUrl, decoded.baseUrl)
         assertEquals(original.enabled, decoded.enabled)
+    }
+
+    @Test fun `OpenAI base and full endpoints use chat once and return the actual status`() {
+        val root = "http://127.0.0.1:$port"
+        val test = profile("t", "9router", "openai", "dp-free", baseUrl = "$root/v1")
+        for (url in listOf(root, "$root/v1", "$root/v1/", "$root/v1/chat/completions")) {
+            val result = client().testProfile(test.copy(baseUrl = url), "Bahasa Indonesia")
+            assertEquals("/v1/chat/completions", paths.last())
+            assertEquals(true, result["ok"])
+        }
+        for (code in listOf(201, 401, 405, 429, 503)) {
+            statusHandler = { code }
+            assertEquals(code, client().testProfile(test, "Bahasa Indonesia")["httpStatus"])
+        }
+    }
+
+    @Test fun `blank key reuses only the same profile and endpoint`() {
+        val row = profile("t", "test", "openai", "model", baseUrl="https://example.test/v1")
+        val blank = row.copy(apiKey="")
+        assertEquals(row.apiKey, blank.retainingKey(listOf(row)).apiKey)
+        assertEquals("", blank.copy(id="other").retainingKey(listOf(row)).apiKey)
+        assertEquals("", blank.copy(baseUrl="https://other.invalid").retainingKey(listOf(row)).apiKey)
+        assertEquals("", blank.copy(provider="gemini").retainingKey(listOf(row)).apiKey)
+        assertEquals("replacement", blank.copy(apiKey="replacement").retainingKey(listOf(row)).apiKey)
     }
 }

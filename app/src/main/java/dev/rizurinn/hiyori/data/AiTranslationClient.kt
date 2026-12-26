@@ -27,7 +27,7 @@ class AiTranslationClient(
     private val http = HiyoriHttp(connectTimeoutMs, readTimeoutMs, USER_AGENT)
 
     /** Explanation failed; [code] is a stable wire name for the Flutter side. */
-    class AiClientException(val code: String, message: String) : Exception(message)
+    class AiClientException(val code: String, message: String, val status: Int? = null) : Exception(message)
 
     data class AiConfig(
         val provider: String,
@@ -55,6 +55,14 @@ class AiTranslationClient(
     ) {
         val isConfigured: Boolean
             get() = apiKey.isNotBlank() && model.isNotBlank()
+
+        fun retainingKey(saved: List<AiProfile>): AiProfile {
+            if (apiKey.isNotBlank() || id.isBlank()) return this
+            val previous = saved.singleOrNull {
+                it.id == id && it.provider == provider && it.baseUrl.trimEnd('/') == baseUrl.trimEnd('/')
+            } ?: return this
+            return copy(apiKey = previous.apiKey)
+        }
 
         fun toConfig(targetLanguage: String): AiConfig = AiConfig(
             provider = provider,
@@ -109,14 +117,15 @@ class AiTranslationClient(
         sentence: String,
         surface: String,
         reading: String,
-    ): AiExplanation {
-        val prompt = buildPrompt(sentence, surface, reading, config.targetLanguage)
-        val raw = when (config.provider) {
+    ): AiExplanation = request(config, buildPrompt(sentence, surface, reading, config.targetLanguage)).second
+
+    private fun request(config: AiConfig, prompt: String): Pair<Int, AiExplanation> {
+        val (status, raw) = when (config.provider) {
             PROVIDER_GEMINI -> postGemini(config, prompt)
             PROVIDER_OPENAI -> postOpenAi(config, prompt)
             else -> throw AiClientException(CODE_BAD_RESPONSE, "Penyedia AI tidak dikenal: ${config.provider}.")
         }
-        return parseExplanation(extractModelText(config.provider, raw))
+        return status to parseExplanation(extractModelText(config.provider, raw))
     }
 
     /**
@@ -177,20 +186,15 @@ class AiTranslationClient(
     ): Map<String, Any?> {
         val startedAt = System.currentTimeMillis()
         return try {
-            val explanation = explain(
-                profile.toConfig(targetLanguage),
-                testSentence,
-                surface = "",
-                reading = "",
+            val (status, explanation) = request(
+                profile.toConfig(targetLanguage), buildPrompt(testSentence, "", "", targetLanguage),
             )
             mapOf(
                 "ok" to true,
-                "httpStatus" to 200,
+                "httpStatus" to status,
                 "latencyMs" to System.currentTimeMillis() - startedAt,
                 "model" to profile.model,
-                "baseUrl" to profile.baseUrl.ifBlank {
-                    if (profile.provider == PROVIDER_GEMINI) geminiBaseUrl else openAiBaseUrl
-                },
+                "baseUrl" to endpointFor(profile.toConfig(targetLanguage)).substringBefore('?'),
                 "translation" to explanation.translation,
                 "nuance" to explanation.nuance,
                 "grammar" to explanation.grammar,
@@ -198,15 +202,10 @@ class AiTranslationClient(
         } catch (error: AiClientException) {
             mapOf(
                 "ok" to false,
-                "httpStatus" to when (error.code) {
-                    CODE_HTTP -> 0 // actual status kept in the message
-                    else -> 0
-                },
+                "httpStatus" to error.status,
                 "latencyMs" to System.currentTimeMillis() - startedAt,
                 "model" to profile.model,
-                "baseUrl" to profile.baseUrl.ifBlank {
-                    if (profile.provider == PROVIDER_GEMINI) geminiBaseUrl else openAiBaseUrl
-                },
+                "baseUrl" to endpointFor(profile.toConfig(targetLanguage)).substringBefore('?'),
                 "error" to error.message,
                 "errorCode" to error.code,
             )
@@ -257,10 +256,25 @@ class AiTranslationClient(
         """.trimMargin()
     }
 
-    private fun postGemini(config: AiConfig, prompt: String): String {
-        val endpoint = config.endpoint.ifBlank {
-            "$geminiBaseUrl/v1beta/models/${config.model}:generateContent"
+    private fun endpointFor(config: AiConfig): String {
+        val gemini = config.provider == PROVIDER_GEMINI
+        val url = config.endpoint.trim().ifBlank { if (gemini) geminiBaseUrl else openAiBaseUrl }
+        val base = url.substringBefore('?').trimEnd('/')
+        val query = url.substring(base.length).dropWhile { it == '/' }
+        val root = base.substringAfter("://").indexOf('/') < 0
+        val path = when {
+            gemini && root -> "$base/v1beta/models/${config.model}:generateContent"
+            gemini && (base.endsWith("/v1beta") || base.endsWith("/v1")) -> "$base/models/${config.model}:generateContent"
+            gemini -> base
+            root -> "$base/v1/chat/completions"
+            base.endsWith("/v1") -> "$base/chat/completions"
+            else -> base
         }
+        return path + query
+    }
+
+    private fun postGemini(config: AiConfig, prompt: String): Pair<Int, String> {
+        val endpoint = endpointFor(config)
         val body = JSONObject().apply {
             put(
                 "contents",
@@ -284,8 +298,8 @@ class AiTranslationClient(
         return readBody(connection, body)
     }
 
-    private fun postOpenAi(config: AiConfig, prompt: String): String {
-        val endpoint = config.endpoint.ifBlank { "$openAiBaseUrl/v1/chat/completions" }
+    private fun postOpenAi(config: AiConfig, prompt: String): Pair<Int, String> {
+        val endpoint = endpointFor(config)
         val body = JSONObject().apply {
             put("model", config.model)
             put("temperature", 0.3)
@@ -312,25 +326,25 @@ class AiTranslationClient(
             if (authHeader != null) put("Authorization", authHeader)
         }
         return try {
-            http.open(url, method = "POST", headers = headers).apply { doOutput = true }
+            http.open(url, method = "POST", headers = headers).apply { doOutput = true; instanceFollowRedirects = false }
         } catch (error: MalformedURLException) {
-            throw AiClientException(CODE_BAD_RESPONSE, "Endpoint AI tidak valid: $url.")
+            throw AiClientException(CODE_BAD_RESPONSE, "Endpoint AI tidak valid.")
         }
     }
 
-    private fun readBody(connection: HttpURLConnection, body: JSONObject): String {
+    private fun readBody(connection: HttpURLConnection, body: JSONObject): Pair<Int, String> {
         try {
             http.writeText(connection, body.toString())
-            return when (connection.responseCode) {
-                in 200..299 -> http.readText(connection)
+            return when (val status = connection.responseCode) {
+                in 200..299 -> status to http.readText(connection)
                 401, 403 -> throw AiClientException(
                     CODE_AUTH,
-                    "API key AI ditolak (HTTP ${connection.responseCode}). Periksa Pengaturan.",
+                    "API key AI ditolak (HTTP $status). Periksa Pengaturan.", status,
                 )
-                429 -> throw AiClientException(CODE_HTTP, "API AI membatasi laju permintaan; coba lagi nanti.")
+                429 -> throw AiClientException(CODE_HTTP, "API AI membatasi laju permintaan; coba lagi nanti.", 429)
                 else -> throw AiClientException(
                     CODE_HTTP,
-                    "Permintaan AI gagal: HTTP ${connection.responseCode}.",
+                    "Permintaan AI gagal: HTTP $status.", status,
                 )
             }
         } catch (error: SocketTimeoutException) {
@@ -338,8 +352,7 @@ class AiTranslationClient(
         } catch (error: UnknownHostException) {
             throw AiClientException(CODE_OFFLINE, "Tidak ada koneksi internet untuk AI.")
         } catch (error: IOException) {
-            if (error is AiClientException) throw error
-            throw AiClientException(CODE_OFFLINE, "Koneksi ke penyedia AI gagal: ${error.message}.")
+            throw AiClientException(CODE_OFFLINE, "Koneksi ke penyedia AI gagal.")
         } finally {
             connection.disconnect()
         }

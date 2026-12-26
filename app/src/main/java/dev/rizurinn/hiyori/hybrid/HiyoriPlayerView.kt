@@ -287,7 +287,10 @@ private class HiyoriPlayerView(
                 "getState" -> statePayload()
                 else -> return result.notImplemented()
             }
-        }.onSuccess(result::success).onFailure {
+        }.onSuccess { reply ->
+            // StandardMessageCodec has no Kotlin Unit type: all void commands must return null.
+            result.success(if (reply === Unit) null else reply)
+        }.onFailure {
             result.error("PLAYER", it.message ?: it.javaClass.simpleName, null)
         }
     }
@@ -400,9 +403,8 @@ private class HiyoriPlayerView(
     }
 
     private fun updateSubtitleViewVisibility(@Suppress("UNUSED_PARAMETER") enabled: Boolean = true) {
-        // Flutter owns all subtitle rendering (interactive tokens, furigana, stacked
-        // concurrent ASS cues), so Media3's built-in view is always hidden.
-        playerView.subtitleView?.visibility = View.GONE
+        // External text comes from the Flutter parser. Only embedded tracks use SubtitleView.
+        playerView.subtitleView?.visibility = if (subtitleModeName() == "INTERNAL") View.VISIBLE else View.GONE
     }
 
     private fun applySubtitleStyle() {
