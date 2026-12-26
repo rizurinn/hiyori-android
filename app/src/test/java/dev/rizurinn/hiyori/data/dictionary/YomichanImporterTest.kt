@@ -139,7 +139,32 @@ class YomichanImporterTest {
         val glossary = MiniJson.objectOrNull(row.glossaryJson)
         val sense = (glossary!!["senses"] as List<*>).first() as Map<*, *>
         assertEquals(listOf("to eat"), sense["gloss"])
-        assertEquals(500, row.frequencyRank)
+        assertEquals("a positive score marks a common word", 100, row.frequencyRank)
+    }
+
+    @Test
+    fun `published banks hold every row on one line`() {
+        val sink = RecordingSink()
+        val summary = YomichanImporter(sink).import(
+            listOf(
+                BankFile.ofLines(
+                    "term_bank_1.json",
+                    BankKind.TERM,
+                    listOf(
+                        """[["橋","きょう","n anat","",-200,["pons"],1,""],""" +
+                            """["橋","はし","n","",1999800,["bridge"],2,""],""" +
+                            """["見る","みる","v1 vt","v1",1999800,["to see","to look"],3,""],""" +
+                            """["一兆","いっちょう","forms","",-10201,["１兆"],4,""]]""",
+                    ),
+                ),
+            ),
+            dictionaryId = 1,
+        )
+        assertEquals(3, summary.termsImported)
+        assertEquals("spelling lists are not meanings", 1, summary.skippedLines)
+        val rows = sink.batches.flatten()
+        assertEquals("verb", rows.last().partOfSpeech)
+        assertEquals("はし", rows.filter { it.expression == "橋" }.minBy { it.frequencyRank }.reading)
     }
 
     @Test

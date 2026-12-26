@@ -33,7 +33,7 @@ data class AnkiFieldMapping(
 
     companion object {
         const val DEFAULT_DECK = "Hiyori"
-        const val DEFAULT_NOTE_TYPE = "Basic"
+        const val DEFAULT_NOTE_TYPE = "Hiyori"
     }
 }
 
@@ -48,8 +48,8 @@ sealed interface AnkiStatus {
  * Builds the Anki note payload. Pure, so the field mapping and the pitch HTML
  * are unit tested without AnkiDroid or a device.
  *
- * Empty values become a zero-width space, exactly like jidoujisho, so Anki never
- * rejects a note for an empty required field.
+ * An empty first field becomes a zero-width space because Anki requires one. Other empty
+ * fields stay empty in notes, so `{{#Field}}` sections of a template can hide them.
  */
 object AnkiNoteBuilder {
 
@@ -96,8 +96,25 @@ object AnkiNoteBuilder {
     ): Array<String> {
         val byHeader = buildFields(record, mapping, media)
         if (noteFields.isEmpty()) return byHeader.values.toTypedArray()
-        return noteFields.map { header -> byHeader[header] ?: ZERO_WIDTH }.toTypedArray()
+        return noteFields.mapIndexed { index, header ->
+            val value = byHeader[header] ?: ZERO_WIDTH
+            if (index > 0 && value == ZERO_WIDTH) "" else value
+        }.toTypedArray()
     }
+
+    /** Anki's `csum`: the first 32 bits of the first field's SHA-1. */
+    fun checksum(field: String): Long =
+        java.security.MessageDigest.getInstance("SHA-1").digest(field.toByteArray(Charsets.UTF_8))
+            .take(4).fold(0L) { sum, byte -> (sum shl 8) or (byte.toLong() and 0xff) }
+
+    const val CARD_CSS = ".card{font-family:sans-serif;font-size:20px;text-align:center;padding:12px}" +
+        ".word{font-size:44px}.muted{opacity:.65;font-size:16px}img{max-width:100%;border-radius:8px}"
+    const val CARD_FRONT = "<div class=word>{{Word}}</div><p>{{Sentence}}</p>"
+    const val CARD_BACK = "{{FrontSide}}<hr id=answer><div>{{Reading}}</div>" +
+        "{{#Pitch Accent}}<div>{{Pitch Accent}}</div>{{/Pitch Accent}}<p>{{Meaning}}</p>" +
+        "{{#AI Translation}}<p>{{AI Translation}}</p>{{/AI Translation}}" +
+        "{{#Audio}}{{Audio}}{{/Audio}}{{#Image}}<div>{{Image}}</div>{{/Image}}" +
+        "<p class=muted>{{Source}} {{Timestamp}}</p>"
 
     /** Human readable pitch: `Heiban 0`, `Atamadaka 1`, ... with HTML contour. */
     fun pitchDisplay(positions: List<Int>, reading: String): String {

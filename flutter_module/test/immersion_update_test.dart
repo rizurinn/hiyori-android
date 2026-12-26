@@ -166,8 +166,10 @@ void main() {
         (t) async {
           prepare(ext);
           state.playerOrientation = mode;
+          // Portrait reads from the transcript; only landscape draws over the video.
+          final overlay = mode == 'portrait' ? findsNothing : findsOneWidget;
           await pump(t, player());
-          expect(find.byKey(const Key('subtitle-cue-stack')), findsOneWidget);
+          expect(find.byKey(const Key('subtitle-cue-stack')), overlay);
           expect(find.byIcon(Icons.aspect_ratio), findsNothing);
           final tracks = find.byTooltip('Subtitle tracks');
           await t.tap(tracks);
@@ -183,7 +185,7 @@ void main() {
           await t.pumpAndSettle();
           await t.tap(find.text('Anime.$ext'));
           await t.pumpAndSettle();
-          expect(find.byKey(const Key('subtitle-cue-stack')), findsOneWidget);
+          expect(find.byKey(const Key('subtitle-cue-stack')), overlay);
           expect(find.byKey(const Key('video-test')), findsOneWidget);
         },
       );

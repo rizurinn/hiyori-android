@@ -262,6 +262,7 @@ void main() {
     expect(find.text('1. Gemini Flash'), findsOneWidget);
     expect(find.text('2. OpenRouter'), findsOneWidget);
 
+    await tester.ensureVisible(find.byKey(const Key('ai-save')));
     await tester.tap(find.byKey(const Key('ai-save')));
     await tester.pumpAndSettle();
 
@@ -292,6 +293,7 @@ void main() {
     final state = AppState();
     await pumpAiCard(tester, state);
 
+    await tester.ensureVisible(find.byKey(const Key('ai-save')));
     await tester.tap(find.byKey(const Key('ai-save')));
     await tester.pumpAndSettle();
 

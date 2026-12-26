@@ -4,11 +4,13 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import dev.rizurinn.hiyori.data.Deinflector
+import dev.rizurinn.hiyori.data.HiyoriHttp
 import dev.rizurinn.hiyori.data.JapaneseSegmenter
 import dev.rizurinn.hiyori.data.MorphemeToken
 import dev.rizurinn.hiyori.data.PartOfSpeech
 import dev.rizurinn.hiyori.data.lexicon.MappedLexicon
 import java.io.File
+import java.io.IOException
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
@@ -105,12 +107,13 @@ class DictionaryRepository(private val context: Context) {
         return segmenter.tokenize(text)
     }
 
-    fun lookup(surface: String, partOfSpeech: PartOfSpeech?): List<DictionaryHit> {
+    /** [lemma] is the tokenizer's dictionary form; it covers stems the deinflector cannot undo. */
+    fun lookup(surface: String, partOfSpeech: PartOfSpeech?, lemma: String = ""): List<DictionaryHit> {
         val dao = dao ?: return emptyList()
-        val key = surface + '|' + (partOfSpeech?.name ?: "")
+        val key = surface + '|' + lemma + '|' + (partOfSpeech?.name ?: "")
         synchronized(lookupCache) { lookupCache[key]?.let { return it } }
 
-        val lemmas = Deinflector.deinflect(surface).map { it.term }
+        val lemmas = (listOf(lemma).filter { it.isNotBlank() } + Deinflector.deinflect(surface).map { it.term }).distinct()
         val forms = (listOf(surface) + lemmas).distinct().take(MAX_QUERY_FORMS)
         var hits = dao.queryByForms(forms)
         if (hits.isEmpty() && surface.length > 1) {
@@ -138,12 +141,36 @@ class DictionaryRepository(private val context: Context) {
         priority: Int = 50,
         onProgress: (ImportProgress) -> Unit = {},
     ): ImportSummary {
-        val dao = dao ?: throw IllegalStateException("Dictionary is not ready")
         val temp = File(context.cacheDir, "yomichan-import.zip")
         val input = context.contentResolver.openInputStream(uri)
             ?: throw IllegalStateException("Cannot open the selected archive")
         input.use { DictionaryInstaller.copyRaw(it, temp) }
+        return importArchive(temp, title ?: "Imported dictionary", priority, onProgress)
+    }
 
+    /** Downloads and installs JMdict (EDRDG licence) as the default dictionary. */
+    fun downloadJmdict(onProgress: (Float) -> Unit): ImportSummary {
+        val temp = File(context.cacheDir, "jmdict.zip")
+        val connection = HiyoriHttp(15_000, 30_000).open(JMDICT_URL)
+        try {
+            val status = connection.responseCode
+            if (status !in 200..299) throw IOException("Unduhan kamus gagal (HTTP $status).")
+            connection.inputStream.use { input ->
+                DictionaryInstaller.copyRaw(input, temp, connection.contentLengthLong) { onProgress(it * 0.3f) }
+            }
+        } finally {
+            connection.disconnect()
+        }
+        return importArchive(temp, JMDICT_TITLE, 50) { onProgress(0.3f + it.fraction * 0.65f) }
+    }
+
+    private fun importArchive(
+        temp: File,
+        title: String,
+        priority: Int,
+        onProgress: (ImportProgress) -> Unit,
+    ): ImportSummary {
+        val dao = dao ?: throw IllegalStateException("Dictionary is not ready")
         try {
             ZipFile(temp).use { zip ->
                 val entryNames = zip.entries().asSequence().map { it.name }.toList()
@@ -164,16 +191,18 @@ class DictionaryRepository(private val context: Context) {
                 }
                 var dictionaryId = -1L
                 try {
-                    dictionaryId = dao.insertDictionary(
-                        title = title ?: "Imported dictionary",
-                        revision = null,
-                        priority = priority,
-                    )
+                    dictionaryId = dao.insertDictionary(title = title, revision = null, priority = priority)
+                    // Off until complete, so an import the system killed is never searched.
+                    dao.setEnabled(dictionaryId, false)
                     val summary = YomichanImporter(dao).import(banks, dictionaryId, onProgress)
                     require(summary.termsImported > 0) {
                         "Arsip tidak memuat istilah kamus yang dapat dibaca."
                     }
-                    dao.rebuildFts()
+                    dao.setEnabled(dictionaryId, true)
+                    val replaced = dao.dictionaries()
+                        .filter { it.id != dictionaryId && it.title == title && title == JMDICT_TITLE }
+                    // Deleting rebuilds the search index too; once is enough.
+                    if (replaced.isEmpty()) dao.rebuildFts() else replaced.forEach { dao.deleteDictionary(it.id) }
                     synchronized(lookupCache) { lookupCache.clear() }
                     return summary
                 } catch (error: Throwable) {
@@ -208,6 +237,11 @@ class DictionaryRepository(private val context: Context) {
 
     companion object {
         const val LOOKUP_CACHE_SIZE = 128
+        const val JMDICT_TITLE = "JMdict"
+
+        // The legacy edition has plain-text glosses; the default one nests them in structured content.
+        private const val JMDICT_URL =
+            "https://github.com/yomidevs/jmdict-yomitan/releases/latest/download/JMdict_english_legacy.zip"
         private const val MAX_QUERY_FORMS = 12
         private const val MAX_PREFIX_CHARS = 8
     }

@@ -511,6 +511,14 @@ class AppState extends ChangeNotifier {
     if (ajattEnabled) 'ajatt',
   ];
   final Map<int, String> cueTranslations = <int, String>{};
+  final Map<String, AiExplanation> _explanations = <String, AiExplanation>{};
+
+  /// Translate every line as soon as a subtitle opens. Persisted natively.
+  bool autoTranslate = true;
+
+  /// True while a whole-subtitle translation runs; progress is [cueTranslations].
+  bool translating = false;
+  int _translationRun = 0;
   String? subtitleUri;
   String? subtitleName;
   String? subtitleMimeType;
@@ -917,6 +925,7 @@ class AppState extends ChangeNotifier {
       );
       furiganaVisible = map['furiganaVisible'] as bool? ?? true;
       pitchVisible = map['pitchVisible'] as bool? ?? true;
+      autoTranslate = map['autoTranslate'] != false;
       themeMode = HiyoriThemeMode.fromName(map['themeMode']?.toString());
       themeModeListenable.value = themeMode;
       final String? storedAspect = map['videoAspect']?.toString();
@@ -977,6 +986,8 @@ class AppState extends ChangeNotifier {
 
   void _applySubtitlePayload(Map<Object?, Object?> result) {
     cueTranslations.clear();
+    _explanations.clear();
+    stopTranslation();
     lookupCue = null;
     aiExplanation = null;
     selectedLookup = null;
@@ -992,6 +1003,7 @@ class AppState extends ChangeNotifier {
         .toList(growable: false);
     currentCueIndex = findActiveCueIndex(cues,positionNotifier.value,subtitleOffsetMs);
     activeCueNotifier.value = currentCueIndex;
+    unawaited(translateSubtitles(auto: true));
   }
 
   Future<void> openSubtitle() async {
@@ -1067,33 +1079,57 @@ class AppState extends ChangeNotifier {
   /// Opens the offline dictionary for [token]. Rapid taps are latest-wins: a
   /// slow earlier lookup can never overwrite the sheet of a newer selection.
   SubtitleCue? lookupCue;
-  Future<void> lookup(WordToken token,{SubtitleCue? cue}) async {
+  Future<void> lookup(WordToken token, {SubtitleCue? cue}) async {
     lookupCue = cue ?? currentCue;
-    aiExplanation = null;
+    final line = lookupCue;
+    final known = line == null ? null : translationForCue(cues.indexOf(line));
+    aiExplanation =
+        _explanations[line?.text] ??
+        (known == null
+            ? null
+            : AiExplanation(
+                translation: known,
+                nuance: '',
+                grammar: const [],
+                cached: false,
+              ));
     aiError = null;
     final epoch = ++_lookupEpoch;
     lookupLoading = true;
     selectedToken = token;
+    // The tokenizer already knows the word; only the definitions take a moment.
+    final offline = LookupResult(
+      surface: token.surface,
+      reading: token.reading,
+      baseForm: token.baseForm,
+      partOfSpeech: token.partOfSpeech,
+      pitchAccent: token.pitchAccent,
+    );
+    selectedLookup = offline;
     notifyListeners();
-    LookupResult? resolved;
-    String? failure;
+    var resolved = offline;
     try {
       final result = await hiyoriChannel.invokeMapMethod<Object?, Object?>(
         'lookup',
-        {'surface': token.surface, 'partOfSpeech': token.partOfSpeech},
+        {
+          'surface': token.surface,
+          'partOfSpeech': token.partOfSpeech,
+          'baseForm': token.baseForm,
+        },
       );
-      resolved = result == null
-          ? LookupResult(surface: token.surface, reading: token.reading)
-          : LookupResult.fromMap(result);
+      final found = result == null ? offline : LookupResult.fromMap(result);
+      if (!found.isEmpty) resolved = found;
     } on PlatformException catch (error) {
-      failure = error.message ?? 'Kamus offline gagal dijalankan.';
-      resolved = LookupResult(surface: token.surface, reading: token.reading);
+      if (epoch == _lookupEpoch) {
+        errorMessage = error.message ?? 'Kamus offline gagal dijalankan.';
+      }
     }
     if (epoch != _lookupEpoch) return;
-    if (failure != null) errorMessage = failure;
     selectedLookup = resolved;
     lookupLoading = false;
     notifyListeners();
+    // Decides whether the sheet offers the download or reports a missing word.
+    if (resolved.isEmpty && dictionaries.isEmpty) await refreshDictionaries();
   }
 
   /// Warms the native dictionary (installs bundled assets on first launch).
@@ -1121,7 +1157,7 @@ class AppState extends ChangeNotifier {
     final track = cues;
     final target = lookupCue?.text == sentence ? lookupCue : currentCue;
     final index = target?.text == sentence ? track.indexOf(target!) : track.indexWhere((c)=>c.text==sentence);
-    final epoch = _lookupEpoch;
+    bool shown() => identical(track, cues) && (lookupCue ?? currentCue)?.text == sentence;
     aiLoading = true;
     aiError = null;
     notifyListeners();
@@ -1132,17 +1168,108 @@ class AppState extends ChangeNotifier {
       );
       if (identical(track,cues)) {
         final parsed = result == null ? null : AiExplanation.fromMap(result);
-        if (epoch == _lookupEpoch) aiExplanation = parsed;
+        if (parsed != null) _explanations[sentence] = parsed;
+        if (shown()) aiExplanation = parsed;
         final translation = parsed?.translation.trim() ?? '';
         if (translation.isNotEmpty && index >= 0) cueTranslations[index] = translation;
       }
     } on PlatformException catch (error) {
-      if (epoch == _lookupEpoch && identical(track,cues)) {
+      if (shown()) {
         aiError = error.message ?? 'Permintaan AI gagal.';
         aiExplanation = null;
       }
     }
     aiLoading = false;
+    notifyListeners();
+  }
+
+  Future<void> setAutoTranslate(bool enabled) async {
+    autoTranslate = enabled;
+    notifyListeners();
+    await hiyoriChannel.invokeMethod<void>('setAutoTranslate', {
+      'enabled': enabled,
+    });
+    if (enabled) await translateSubtitles();
+  }
+
+  void stopTranslation() {
+    _translationRun++;
+    translating = false;
+  }
+
+  /// Translates every line that has no translation yet, nearest to playback first.
+  ///
+  /// [auto] runs follow the setting and stay silent when no AI platform exists. Finished lines
+  /// are cached natively, so reopening the subtitle or resuming a stopped run costs nothing twice.
+  Future<void> translateSubtitles({bool auto = false}) async {
+    final track = cues;
+    if (track.isEmpty || language != StudyLanguage.japanese) return;
+    stopTranslation();
+    final run = _translationRun;
+    bool stale() => run != _translationRun || !identical(track, cues);
+    Future<void> ask(List<int> rows, {bool cacheOnly = false}) async {
+      final first = rows.first;
+      final result = await hiyoriChannel
+          .invokeListMethod<Object?>('translateSubtitles', {
+            'lines': [for (final row in rows) track[row].text],
+            'context': [
+              for (var i = first < 3 ? 0 : first - 3; i < first; i++) track[i].text,
+            ],
+            'title': sourceTitle,
+            'cacheOnly': cacheOnly,
+          });
+      if (!identical(track, cues) || result == null) return;
+      for (var i = 0; i < rows.length && i < result.length; i++) {
+        final text = result[i]?.toString().trim() ?? '';
+        if (text.isNotEmpty) cueTranslations.putIfAbsent(rows[i], () => text);
+      }
+      notifyListeners();
+    }
+
+    PlatformException? failure;
+    try {
+      await ask(List.generate(track.length, (i) => i), cacheOnly: true);
+      if (stale() || (auto && !autoTranslate)) return;
+      final start = currentCueIndex < 0 ? 0 : currentCueIndex;
+      final rows = [
+        for (var i = 0; i < track.length; i++)
+          if (!cueTranslations.containsKey((start + i) % track.length))
+            (start + i) % track.length,
+      ];
+      if (rows.isEmpty) return;
+      final queue = [
+        for (var i = 0; i < rows.length; i += 30) rows.skip(i).take(30).toList(),
+      ];
+      translating = true;
+      notifyListeners();
+      var retries = 3;
+      Future<void> work() async {
+        while (queue.isNotEmpty && !stale()) {
+          final batch = queue.removeAt(0);
+          try {
+            await ask(batch);
+          } on PlatformException catch (error) {
+            if (error.code == 'AI_NOT_CONFIGURED' || retries-- <= 0) {
+              failure = error;
+              queue.clear();
+            } else {
+              queue.add(batch);
+            }
+          }
+        }
+      }
+
+      await Future.wait([work(), work()]);
+    } on PlatformException catch (error) {
+      failure = error;
+    } on MissingPluginException {
+      return; // Hosts without the handler keep per-line translation.
+    }
+    if (stale()) return;
+    translating = false;
+    if (failure != null && !(auto && failure!.code == 'AI_NOT_CONFIGURED')) {
+      showNotice(failure!.message ?? 'Terjemahan subtitle berhenti.');
+    }
     notifyListeners();
   }
 
@@ -1305,7 +1432,13 @@ class AppState extends ChangeNotifier {
     final SubtitleCue? cue = lookupCue ?? currentCue;
     final VocabularyEntry card = VocabularyEntry(
       expression: entry.baseForm.isEmpty ? entry.surface : entry.baseForm,
-      reading: entry.reading,
+      // Without a dictionary hit the reading belongs to the inflected form (待っ), not to 待つ.
+      reading:
+          entry.isEmpty &&
+              entry.baseForm.isNotEmpty &&
+              entry.baseForm != entry.surface
+          ? ''
+          : entry.reading,
       pitchAccent: entry.pitchAccent,
       meaning: entry.entries
           .expand((group) => group.meanings)
@@ -1320,10 +1453,7 @@ class AppState extends ChangeNotifier {
     );
     await _saveVocabulary(card);
     if (errorMessage != null) return;
-    lookupCue = null;
-    selectedLookup = null;
-    selectedToken = null;
-    notifyListeners();
+    closeDictionary();
     await mineCardToAnki(card);
   }
 
@@ -1331,31 +1461,32 @@ class AppState extends ChangeNotifier {
   /// snapshot and (when present) the AI translation travel with the note.
   Future<void> mineCardToAnki(VocabularyEntry card) async {
     try {
-      final Map<Object?, Object?>? result = await hiyoriChannel
-          .invokeMapMethod<Object?, Object?>('mineToAnki', <String, Object?>{
-            ...card.toMap(),
-            'mapping': ankiMapping.toJson(),
-            'withMedia': ankiMediaEnabled,
-            // `mineToAnki` clips audio/frame from this URI; without it the native
-            // side only knew about videos shared in from another app.
-            if (mediaUri != null) 'videoUri': mediaUri,
-          });
+      final result = await _askAnki('mineToAnki', <String, Object?>{
+        ...card.toMap(),
+        'mapping': ankiMapping.toJson(),
+        'withMedia': ankiMediaEnabled,
+        // `mineToAnki` clips audio/frame from this URI; without it the native
+        // side only knew about videos shared in from another app.
+        if (mediaUri != null) 'videoUri': mediaUri,
+      });
       if (result == null) return;
       final String status = result['status']?.toString() ?? 'error';
       ankiMineNotice = switch (status) {
         'ready' => <String>[
-          'Kartu dikirim ke AnkiDroid',
+          'Kartu masuk ke deck ${result['deckName'] ?? 'Anki'}',
           if (result['audio'] != null) 'audio',
           if (result['image'] != null) 'frame',
         ].join(' + '),
-        'noDeck' => 'AnkiDroid: deck atau note type belum dipilih di Pengaturan.',
-        'error' =>
-          'AnkiDroid menolak kartu: ${result['error'] ?? 'tidak diketahui'}.',
+        'duplicate' => 'Kartu ini sudah ada di Anki.',
+        'permissionMissing' =>
+          'Kartu tersimpan di Hiyori. Izin AnkiDroid belum diberikan.',
+        'notInstalled' => 'Kartu tersimpan di Hiyori.',
         _ => 'AnkiDroid belum siap; kartu tetap tersimpan di Hiyori.',
       };
       showNotice(ankiMineNotice!);
     } on PlatformException catch (error) {
-      ankiMineNotice = error.message ?? 'Mining ke AnkiDroid gagal.';
+      ankiMineNotice =
+          'Kartu tersimpan di Hiyori. AnkiDroid: ${error.message ?? 'tidak menjawab'}';
       showNotice(ankiMineNotice!);
     }
   }
@@ -1518,6 +1649,30 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool get dictionaryMissing => !dictionaries.any((entry) => entry.enabled);
+
+  /// Installs JMdict, then looks the open word up again so its meaning appears.
+  Future<void> downloadDictionary() async {
+    if (dictionaryImport != null) return;
+    dictionaryImport = const DictionaryImportProgress(
+      operation: 'import',
+      fraction: 0,
+    );
+    notifyListeners();
+    try {
+      await hiyoriChannel.invokeMethod<Object?>('downloadDictionary');
+      notice = 'Kamus JMdict siap dipakai.';
+      await refreshDictionaries();
+    } on PlatformException catch (error) {
+      showNotice(error.message ?? 'Kamus gagal diunduh.');
+    } finally {
+      dictionaryImport = null;
+    }
+    notifyListeners();
+    final token = selectedToken;
+    if (token != null && !dictionaryMissing) await lookup(token, cue: lookupCue);
+  }
+
   Future<void> importDictionary() async {
     dictionaryImport = const DictionaryImportProgress(
       operation: 'import',
@@ -1556,6 +1711,19 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Calls AnkiDroid; when only the permission is missing, asks for it and tries once more.
+  Future<Map<Object?, Object?>?> _askAnki(
+    String method,
+    Map<String, Object?> arguments,
+  ) async {
+    Future<Map<Object?, Object?>?> call() =>
+        hiyoriChannel.invokeMapMethod<Object?, Object?>(method, arguments);
+    final result = await call();
+    if (result?['status'] != 'permissionMissing') return result;
+    await requestAnkiPermission();
+    return ankiStatus == AnkiStatus.ready ? call() : result;
+  }
+
   Future<void> requestAnkiPermission() async {
     try {
       final String? status = await hiyoriChannel.invokeMethod<String>(
@@ -1581,8 +1749,7 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Sends [entries] to AnkiDroid. When it cannot take them, shares a TSV deck
-  /// through the system share sheet instead of failing.
+  /// Sends [entries] to AnkiDroid, or shares them as CSV when it is not installed.
   Future<AnkiExportResult?> exportToAnki({List<VocabularyEntry>? entries}) async {
     final List<VocabularyEntry> selected = entries ?? vocabulary;
     if (selected.isEmpty) {
@@ -1590,27 +1757,25 @@ class AppState extends ChangeNotifier {
       return null;
     }
     try {
-      final Map<Object?, Object?>? result = await hiyoriChannel
-          .invokeMapMethod<Object?, Object?>('ankiExport', {
-            'mapping': ankiMapping.toJson(),
-            'ids': selected.map((entry) => entry.id).toList(growable: false),
-          });
+      final result = await _askAnki('ankiExport', {
+        'mapping': ankiMapping.toJson(),
+        'ids': selected.map((entry) => entry.id).toList(growable: false),
+      });
       final AnkiExportResult export = AnkiExportResult.fromMap(
         result ?? const <Object?, Object?>{},
       );
-      if (export.fallback) {
-        await shareVocabularyCsv();
-        ankiStatus = AnkiStatus.fromName(export.status);
-        notice =
-            'AnkiDroid tidak menerima ${export.total} kata; deck TSV dibagikan.';
-      } else {
-        notice = '${export.exported}/${export.total} kata dikirim ke AnkiDroid.';
-      }
+      ankiStatus = AnkiStatus.fromName(export.status);
+      if (ankiStatus == AnkiStatus.notInstalled) await shareVocabularyCsv();
+      notifyListeners();
       return export;
     } on PlatformException catch (error) {
-      errorMessage = error.message ?? 'Gagal mengekspor ke AnkiDroid.';
+      ankiStatus = AnkiStatus.error;
       notifyListeners();
-      return null;
+      return AnkiExportResult(
+        status: 'error',
+        total: selected.length,
+        error: error.message ?? 'tidak menjawab',
+      );
     }
   }
 
@@ -2099,12 +2264,15 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  bool get sheetOpen => selectedToken != null && selectedLookup != null;
+
   void closeDictionary() {
     _lookupEpoch++;
     lookupLoading = false;
     lookupCue = null;
     selectedLookup = null;
     selectedToken = null;
+    sheetExtent = 0;
     notifyListeners();
   }
 

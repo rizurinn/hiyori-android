@@ -110,6 +110,8 @@ class AiExplainSection extends StatelessWidget {
                 ),
               ],
             ),
+            // The answer first: at the sheet's opening height only the top of this card shows.
+            _body(palette),
             const SizedBox(height: HiyoriSpace.sm),
             Text(
               sentence,
@@ -118,8 +120,6 @@ class AiExplainSection extends StatelessWidget {
                     fontStyle: FontStyle.italic,
                   ),
             ),
-            const SizedBox(height: HiyoriSpace.md),
-            _body(palette),
           ],
         ),
       ),
@@ -163,6 +163,14 @@ class AiExplainSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(data.translation, style: const TextStyle(fontSize: 15, height: 1.4)),
+        if (data.nuance.isEmpty && data.grammar.isEmpty)
+          TextButton.icon(
+            key: const Key('ai-explain-details'),
+            style: TextButton.styleFrom(padding: EdgeInsets.zero),
+            onPressed: onExplain,
+            icon: const Icon(Icons.school_outlined, size: 18),
+            label: const Text('Jelaskan nuansa dan tata bahasa'),
+          ),
         if (data.nuance.isNotEmpty) ...<Widget>[
           const SizedBox(height: HiyoriSpace.sm),
           Text(

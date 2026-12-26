@@ -846,9 +846,7 @@ class _PlayerCardState extends State<PlayerCard> {
     );
   }
 
-  bool get sheetOpen =>
-      widget.state.selectedToken != null &&
-      (widget.state.lookupLoading || widget.state.selectedLookup != null);
+  bool get sheetOpen => widget.state.sheetOpen;
 
   /// Bare video surface for PiP.
   /// Returns the shared persistent surface so the native view survives reparenting.
@@ -878,7 +876,11 @@ class _PlayerCardState extends State<PlayerCard> {
 
     final playerSurface = GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: _controlsLocked ? null : toggleHud,
+      onTap: _controlsLocked
+          ? null
+          : sheetOpen
+          ? widget.state.closeDictionary
+          : toggleHud,
       onDoubleTapDown: _controlsLocked
           ? null
           : (details) {
@@ -912,7 +914,9 @@ class _PlayerCardState extends State<PlayerCard> {
                   onTogglePlay: togglePlayback,
                 ),
               ),
-            if (_subtitleRendererExternal)
+            // Portrait shows every line in the transcript below, so the picture stays clear.
+            if (_subtitleRendererExternal &&
+                !(widget.fullscreen && widget.state.playerOrientation == 'portrait'))
               Positioned(
                 left: 14,
                 right: 14,
@@ -943,7 +947,7 @@ class _PlayerCardState extends State<PlayerCard> {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: Colors.white,
-                                  fontSize: (widget.state.playerOrientation == 'portrait' ? 16.0 : 20.0) * widget.state.subtitleScale,
+                                  fontSize: 20.0 * widget.state.subtitleScale,
                                   fontWeight: FontWeight.w700,
                                   shadows: const [
                                     Shadow(color: Colors.black, blurRadius: 6),
@@ -1280,6 +1284,10 @@ class _PlayerCardState extends State<PlayerCard> {
             showFurigana: widget.state.furiganaVisible,
             showPitch: widget.state.pitchVisible,
             onMine: widget.state.saveSelectedCard,
+            onDownloadDictionary: widget.state.dictionaryMissing
+                ? widget.state.downloadDictionary
+                : null,
+            downloadProgress: widget.state.dictionaryImport?.fraction,
             onClose: () => widget.state.closeDictionary(),
             aiSection: _aiSection(),
           ),
@@ -1346,6 +1354,10 @@ class _PlayerCardState extends State<PlayerCard> {
           showFurigana: widget.state.furiganaVisible,
           showPitch: widget.state.pitchVisible,
           onMine: widget.state.saveSelectedCard,
+          onDownloadDictionary: widget.state.dictionaryMissing
+              ? widget.state.downloadDictionary
+              : null,
+          downloadProgress: widget.state.dictionaryImport?.fraction,
           onClose: () => widget.state.closeDictionary(),
           aiSection: _aiSection(),
         ),
@@ -1371,6 +1383,10 @@ class _PlayerCardState extends State<PlayerCard> {
         showFurigana: widget.state.furiganaVisible,
         showPitch: widget.state.pitchVisible,
         onMine: widget.state.saveSelectedCard,
+        onDownloadDictionary: widget.state.dictionaryMissing
+            ? widget.state.downloadDictionary
+            : null,
+        downloadProgress: widget.state.dictionaryImport?.fraction,
         onClose: () => widget.state.closeDictionary(),
         aiSection: _aiSection(),
       ),

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../reader/dictionary_sheet_host.dart';
 import '../reader/pitch_accent.dart';
 import '../reader/ruby_text.dart';
 import '../theme/hiyori.dart';
@@ -17,8 +18,9 @@ class DictionaryPanel extends StatelessWidget {
     required this.result,
     this.loading = false,
     this.error,
-    this.scrollController,
     this.onMine,
+    this.onDownloadDictionary,
+    this.downloadProgress,
     this.onClose,
     this.showFurigana = true,
     this.showPitch = true,
@@ -28,8 +30,11 @@ class DictionaryPanel extends StatelessWidget {
   final LookupResult? result;
   final bool loading;
   final String? error;
-  final ScrollController? scrollController;
   final VoidCallback? onMine;
+
+  /// Set while no dictionary is installed: the empty state then offers JMdict.
+  final VoidCallback? onDownloadDictionary;
+  final double? downloadProgress;
   final VoidCallback? onClose;
   final bool showFurigana;
 
@@ -43,6 +48,7 @@ class DictionaryPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final HiyoriTokens tokens = HiyoriTokens.of(context);
     final HiyoriPalette palette = tokens.palette;
+    final DictionarySheetScope? sheet = DictionarySheetScope.maybeOf(context);
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -55,12 +61,12 @@ class DictionaryPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _SheetHeader(onClose: onClose),
+          _SheetHeader(onClose: onClose, onDrag: sheet?.onDrag),
           Expanded(
             child: Scrollbar(
-              controller: scrollController,
+              controller: sheet?.scrollController,
               child: ListView(
-                controller: scrollController,
+                controller: sheet?.scrollController,
                 padding: const EdgeInsets.fromLTRB(
                   HiyoriSpace.lg,
                   0,
@@ -71,11 +77,8 @@ class DictionaryPanel extends StatelessWidget {
               ),
             ),
           ),
-          if (result != null && !loading)
-            _MineBar(
-              enabled: !(result?.isEmpty ?? true),
-              onMine: onMine,
-            ),
+          // A card needs only the word and its line, so it works without a dictionary.
+          if (result != null) _MineBar(onMine: onMine),
         ],
       ),
     );
@@ -83,7 +86,7 @@ class DictionaryPanel extends StatelessWidget {
 
   List<Widget> _body(BuildContext context, HiyoriTokens tokens, HiyoriPalette palette) {
     final LookupResult? result = this.result;
-    if (loading) {
+    if (loading && result == null) {
       return <Widget>[
         HiyoriSkeleton(height: 30, width: 180),
         const SizedBox(height: HiyoriSpace.sm),
@@ -116,8 +119,9 @@ class DictionaryPanel extends StatelessWidget {
     }
 
     final bool hasPitch = result.pitchAccent.isNotEmpty;
+    final List<RubyRun> runs = _runsFor(result);
     return <Widget>[
-      ?aiSection,
+      // The tapped word leads: at the default height it must be what changes on the next tap.
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -127,11 +131,13 @@ class DictionaryPanel extends StatelessWidget {
               children: <Widget>[
                 RubyWord(
                   surface: result.surface,
-                  runs: _runsFor(result),
+                  runs: runs,
                   size: 34,
                   showFurigana: showFurigana,
                 ),
-                if (result.reading.isNotEmpty && result.reading != result.surface)
+                if (result.reading.isNotEmpty &&
+                    result.reading != result.surface &&
+                    (runs.isEmpty || !showFurigana))
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
@@ -144,18 +150,16 @@ class DictionaryPanel extends StatelessWidget {
             ),
           ),
           const SizedBox(width: HiyoriSpace.sm),
-          _FrequencyBadge(rank: result.frequencyRank),
-        ],
-      ),
-      const SizedBox(height: HiyoriSpace.sm),
-      Wrap(
-        spacing: HiyoriSpace.xs,
-        runSpacing: HiyoriSpace.xxs,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: <Widget>[
-          HiyoriStatusBadge(label: _posLabel(result.partOfSpeech), status: HiyoriStatus.neutral),
-          if (result.baseForm.isNotEmpty && result.baseForm != result.surface)
-            HiyoriStatusBadge(label: 'lemma ${result.baseForm}', status: HiyoriStatus.ready),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            spacing: HiyoriSpace.xxs,
+            children: <Widget>[
+              if (!result.isEmpty) _FrequencyBadge(rank: result.frequencyRank),
+              HiyoriStatusBadge(label: _posLabel(result.partOfSpeech), status: HiyoriStatus.neutral),
+              if (result.baseForm.isNotEmpty && result.baseForm != result.surface)
+                HiyoriStatusBadge(label: 'lemma ${result.baseForm}', status: HiyoriStatus.ready),
+            ],
+          ),
         ],
       ),
       if (hasPitch && showPitch) ...<Widget>[
@@ -165,11 +169,36 @@ class DictionaryPanel extends StatelessWidget {
           moraCount: result.reading.characters.length,
         ),
       ],
-      const SizedBox(height: HiyoriSpace.md),
-      if (result.isEmpty)
+      const SizedBox(height: HiyoriSpace.sm),
+      if (aiSection != null) ...<Widget>[
+        aiSection!,
+        const SizedBox(height: HiyoriSpace.md),
+      ],
+      if (downloadProgress != null) ...<Widget>[
+        Text('Memasang kamus… ${(downloadProgress! * 100).round()}%'),
+        const SizedBox(height: HiyoriSpace.xs),
+        LinearProgressIndicator(value: downloadProgress),
+      ] else if (result.isEmpty && loading)
+        const HiyoriSkeletonList(rows: 2)
+      else if (result.isEmpty && onDownloadDictionary != null) ...<Widget>[
+        Text(
+          'Kamus belum terpasang. JMdict (arti dalam bahasa Inggris) sekitar 10 MB, '
+          'cukup diunduh sekali lalu bisa dipakai offline.',
+          style: (tokens.text.bodyMedium ?? const TextStyle()).copyWith(
+            color: palette.textSecondary,
+          ),
+        ),
+        const SizedBox(height: HiyoriSpace.sm),
+        OutlinedButton.icon(
+          key: const Key('dictionary-download'),
+          onPressed: onDownloadDictionary,
+          icon: const Icon(Icons.download_rounded, size: 18),
+          label: const Text('Unduh kamus JMdict'),
+        ),
+      ] else if (result.isEmpty)
         const HiyoriEmptyState(
-          title: 'No entry found',
-          message: 'The offline dictionaries have no match for this form. Import a Yomichan dictionary in Settings to widen coverage.',
+          title: 'Tidak ada di kamus',
+          message: 'Kata ini tetap bisa disimpan sebagai kartu bersama kalimatnya.',
         )
       else
         ...result.entries.map(
@@ -263,38 +292,47 @@ abstract final class RubyAlignerBridge {
 }
 
 class _SheetHeader extends StatelessWidget {
-  const _SheetHeader({this.onClose});
+  const _SheetHeader({this.onClose, this.onDrag});
 
   final VoidCallback? onClose;
+  final ValueChanged<double>? onDrag;
 
   @override
   Widget build(BuildContext context) {
     final HiyoriPalette palette = HiyoriTokens.of(context).palette;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        HiyoriSpace.lg,
-        HiyoriSpace.xs,
-        HiyoriSpace.sm,
-        0,
-      ),
-      child: Row(
-        children: <Widget>[
-          Container(
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: palette.borderStrong,
-              borderRadius: BorderRadius.circular(HiyoriRadius.pill),
+    return GestureDetector(
+      key: const Key('dictionary-resize'),
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragUpdate: onDrag == null
+          ? null
+          : (details) => onDrag!(details.delta.dy),
+      child: SizedBox(
+        height: HiyoriSpace.touchTarget,
+        child: Stack(
+          alignment: Alignment.center,
+          children: <Widget>[
+            Semantics(
+              label: 'Tarik untuk mengubah tinggi panel',
+              child: Container(
+                width: 44,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: palette.borderStrong,
+                  borderRadius: BorderRadius.circular(HiyoriRadius.pill),
+                ),
+              ),
             ),
-          ),
-          const Spacer(),
-          IconButton(
-            key: const Key('dictionary-close'),
-            tooltip: 'Close dictionary',
-            onPressed: onClose,
-            icon: const Icon(Icons.close),
-          ),
-        ],
+            Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
+                key: const Key('dictionary-close'),
+                tooltip: 'Tutup',
+                onPressed: onClose,
+                icon: const Icon(Icons.close),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -358,9 +396,8 @@ class _DictionaryGroup extends StatelessWidget {
 }
 
 class _MineBar extends StatelessWidget {
-  const _MineBar({required this.enabled, this.onMine});
+  const _MineBar({this.onMine});
 
-  final bool enabled;
   final VoidCallback? onMine;
 
   @override
@@ -381,9 +418,9 @@ class _MineBar extends StatelessWidget {
           Expanded(
             child: FilledButton.icon(
               key: const Key('dictionary-mine'),
-              onPressed: enabled ? onMine : null,
+              onPressed: onMine,
               icon: const Icon(Icons.add_card),
-              label: const Text('Mine this word'),
+              label: const Text('Simpan kata ke kartu'),
             ),
           ),
         ],

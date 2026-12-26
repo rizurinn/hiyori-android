@@ -57,7 +57,7 @@ class AnkiNoteBuilderTest {
         val values = AnkiNoteBuilder.orderedValues(record, mapping, listOf("Expression", "Back", "Unknown"))
         assertEquals("食べる", values[0])
         assertEquals("to eat", values[1])
-        assertEquals("\u200B", values[2])
+        assertEquals("only the first field may not be empty", "", values[2])
     }
 
     @Test
@@ -120,5 +120,19 @@ class AnkiNoteBuilderTest {
     fun `field keys map back to enum for stored mapping json`() {
         assertEquals(AnkiField.PITCH, AnkiField.fromKey("pitch"))
         assertEquals(null, AnkiField.fromKey("nope"))
+    }
+
+    @Test
+    fun `checksum matches the one Anki stores`() {
+        // echo -n 映画 | sha1sum, first eight hex digits
+        assertEquals(1734158461L, AnkiNoteBuilder.checksum("映画"))
+    }
+
+    @Test
+    fun `the card templates only use fields Hiyori creates`() {
+        val known = AnkiField.entries.map { it.defaultHeader } + "FrontSide"
+        val used = Regex("""\{\{[#/]?([^}]+)\}\}""")
+            .findAll(AnkiNoteBuilder.CARD_FRONT + AnkiNoteBuilder.CARD_BACK).map { it.groupValues[1] }
+        assertEquals(emptyList<String>(), used.filterNot { it in known }.toList())
     }
 }

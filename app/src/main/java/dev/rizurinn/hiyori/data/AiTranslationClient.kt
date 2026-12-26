@@ -120,12 +120,17 @@ class AiTranslationClient(
     ): AiExplanation = request(config, buildPrompt(sentence, surface, reading, config.targetLanguage)).second
 
     private fun request(config: AiConfig, prompt: String): Pair<Int, AiExplanation> {
+        val (status, text) = ask(config, prompt)
+        return status to parseExplanation(text)
+    }
+
+    private fun ask(config: AiConfig, prompt: String, maxTokens: Int = 1024): Pair<Int, String> {
         val (status, raw) = when (config.provider) {
-            PROVIDER_GEMINI -> postGemini(config, prompt)
+            PROVIDER_GEMINI -> postGemini(config, prompt, maxTokens)
             PROVIDER_OPENAI -> postOpenAi(config, prompt)
             else -> throw AiClientException(CODE_BAD_RESPONSE, "Penyedia AI tidak dikenal: ${config.provider}.")
         }
-        return status to parseExplanation(extractModelText(config.provider, raw))
+        return status to extractModelText(config.provider, raw)
     }
 
     /**
@@ -140,7 +145,29 @@ class AiTranslationClient(
         sentence: String,
         surface: String = "",
         reading: String = "",
-    ): AiFallbackResult {
+    ): AiFallbackResult = withFallback(profiles) { profile ->
+        AiFallbackResult(profile.name, explain(profile.toConfig(targetLanguage), sentence, surface, reading))
+    }
+
+    /**
+     * Translates subtitle [lines] in one request. The answer is keyed by line index and may be
+     * incomplete when the model skips or cuts off lines; [context] is what was said just before.
+     */
+    fun translateLines(
+        profiles: List<AiProfile>,
+        targetLanguage: String,
+        lines: List<String>,
+        context: List<String> = emptyList(),
+        title: String = "",
+    ): Map<Int, String> = withFallback(profiles) { profile ->
+        val prompt = buildSubtitlePrompt(lines, context, title, targetLanguage)
+        val (_, text) = ask(profile.toConfig(targetLanguage), prompt, maxTokens = 8192)
+        parseLines(text, lines.size).ifEmpty {
+            throw AiClientException(CODE_BAD_RESPONSE, "Jawaban AI tidak berisi terjemahan yang bisa dibaca.")
+        }
+    }
+
+    private fun <T> withFallback(profiles: List<AiProfile>, attempt: (AiProfile) -> T): T {
         val enabled = profiles.filter { it.enabled && it.isConfigured }
         if (enabled.isEmpty()) {
             throw AiClientException(
@@ -151,16 +178,7 @@ class AiTranslationClient(
         val attempts = mutableListOf<String>()
         enabled.forEachIndexed { index, profile ->
             try {
-                val explanation = explain(
-                    profile.toConfig(targetLanguage),
-                    sentence,
-                    surface,
-                    reading,
-                )
-                return AiFallbackResult(
-                    profileName = profile.name,
-                    explanation = explanation,
-                )
+                return attempt(profile)
             } catch (error: AiClientException) {
                 attempts += "${profile.name}: ${error.message}"
                 if (index == enabled.lastIndex) {
@@ -245,6 +263,7 @@ class AiTranslationClient(
         return """
             |Kamu adalah tutor bahasa Jepang. Terjemahkan kalimat berikut ke $targetLanguage
             |sesuai konteks adegan anime, lalu jelaskan poin tata bahasa utamanya.
+            |$TONE
             |$focus
             |
             |Kalimat: $sentence
@@ -254,6 +273,30 @@ class AiTranslationClient(
             |"nuance" berisi catatan gaya/nuansa singkat; "grammar" maksimal 4 butir,
             |setiap butir satu kalimat dengan pola dan maknanya.
         """.trimMargin()
+    }
+
+    fun buildSubtitlePrompt(
+        lines: List<String>,
+        context: List<String>,
+        title: String,
+        targetLanguage: String,
+    ): String {
+        val numbered = lines.withIndex().joinToString(",\n", "{\n", "\n}") { (index, line) ->
+            "\"${index + 1}\": ${JSONObject.quote(line)}"
+        }
+        return listOfNotNull(
+            "Kamu penerjemah subtitle anime dan drama Jepang. Terjemahkan tiap baris ke $targetLanguage.",
+            TONE,
+            "Baris berurutan dalam satu adegan: pakai baris lain untuk menebak siapa bicara dan apa maksudnya. " +
+                "Jaga sapaan dan nama tetap konsisten; biarkan akhiran seperti -san dan -kun.",
+            "Satu nomor masuk, satu nomor keluar. Jangan gabung, pecah, atau lewati baris, " +
+                "walau kalimatnya terpotong. Buat singkat supaya nyaman dibaca sebagai subtitle.",
+            title.takeIf { it.isNotBlank() }?.let { "Judul: ${it.take(200)}" },
+            context.takeIf { it.isNotEmpty() }
+                ?.joinToString("\n", "Dialog sebelumnya, hanya konteks, jangan diterjemahkan:\n"),
+            "Baris:\n$numbered",
+            "Balas HANYA objek JSON dengan nomor yang sama: {\"1\":\"terjemahan\",\"2\":\"terjemahan\"}",
+        ).joinToString("\n\n")
     }
 
     private fun endpointFor(config: AiConfig): String {
@@ -273,7 +316,7 @@ class AiTranslationClient(
         return path + query
     }
 
-    private fun postGemini(config: AiConfig, prompt: String): Pair<Int, String> {
+    private fun postGemini(config: AiConfig, prompt: String, maxTokens: Int): Pair<Int, String> {
         val endpoint = endpointFor(config)
         val body = JSONObject().apply {
             put(
@@ -287,7 +330,7 @@ class AiTranslationClient(
             )
             put(
                 "generationConfig",
-                JSONObject().put("temperature", 0.3).put("maxOutputTokens", 1024),
+                JSONObject().put("temperature", 0.3).put("maxOutputTokens", maxTokens),
             )
         }
         val separator = if (endpoint.contains('?')) '&' else '?'
@@ -308,7 +351,7 @@ class AiTranslationClient(
                 JSONArray()
                     .put(
                         JSONObject().put("role", "system")
-                            .put("content", "You are a concise Japanese tutor. Answer only with the requested JSON."),
+                            .put("content", "Answer only with the requested JSON."),
                     )
                     .put(JSONObject().put("role", "user").put("content", prompt)),
             )
@@ -369,6 +412,22 @@ class AiTranslationClient(
         const val CODE_AUTH = "AI_AUTH"
         const val CODE_BAD_RESPONSE = "AI_BAD_RESPONSE"
         const val CODE_NOT_CONFIGURED = "AI_NOT_CONFIGURED"
+
+        /** Shared by single lines and whole subtitles so both read the same. */
+        private const val TONE =
+            "Terjemahkan maksudnya, bukan kata per kata; hasilnya harus terdengar seperti orang sungguhan bicara. " +
+                "Ikuti nada aslinya. Obrolan santai pakai bahasa gaul sehari-hari yang wajar, misalnya dalam " +
+                "bahasa Indonesia: nggak, udah, banget, kok, sih, dong, aku/kamu. Bicara sopan, formal, atau " +
+                "narasi pakai bahasa yang rapi tapi tetap luwes. Jangan memaksakan gaul di adegan serius."
+
+        private val NUMBERED = Regex(""""(\d+)"\s*:\s*("(?:[^"\\]|\\.)*")""")
+
+        /** Reads `"1":"..."` pairs directly, so fences, chatter and a cut-off tail lose no finished line. */
+        fun parseLines(raw: String, count: Int): Map<Int, String> = NUMBERED.findAll(raw).mapNotNull { match ->
+            val index = (match.groupValues[1].toIntOrNull() ?: return@mapNotNull null) - 1
+            val text = runCatching { JSONArray("[${match.groupValues[2]}]").getString(0).trim() }.getOrDefault("")
+            if (index in 0 until count && text.isNotEmpty()) index to text else null
+        }.toMap()
 
         /** Wraps raw provider text: strip code fences, parse JSON, tolerate plain text. */
         fun parseExplanation(raw: String): AiExplanation {

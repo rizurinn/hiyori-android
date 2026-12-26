@@ -16,9 +16,9 @@ class DictionarySheetHost extends StatefulWidget {
     required this.panel,
     this.onExtentChanged,
     this.onDismiss,
-    this.initialChildSize = 0.40,
+    this.initialChildSize = 0.45,
     this.minChildSize = 0.25,
-    this.maxChildSize = 0.82,
+    this.maxChildSize = 0.9,
   });
 
   final bool open;
@@ -36,6 +36,11 @@ class DictionarySheetHost extends StatefulWidget {
 
 class _DictionarySheetHostState extends State<DictionarySheetHost> {
   final OverlayPortalController _portal = OverlayPortalController();
+  final DraggableScrollableController _sheet = DraggableScrollableController();
+
+  /// Height the reader last chose; the next word opens at the same size.
+  late double _size = widget.initialChildSize;
+  late double _openedAt = _size;
 
   @override
   void initState() {
@@ -49,6 +54,7 @@ class _DictionarySheetHostState extends State<DictionarySheetHost> {
   @override
   void didUpdateWidget(DictionarySheetHost oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.open && !oldWidget.open) _openedAt = _size;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (!_portal.isShowing) {
@@ -58,11 +64,32 @@ class _DictionarySheetHostState extends State<DictionarySheetHost> {
   }
 
   @override
+  void dispose() {
+    _sheet.dispose();
+    super.dispose();
+  }
+
+  void _resize(double pixels, double height) {
+    if (!_sheet.isAttached) return;
+    _sheet.jumpTo(
+      (_sheet.size - pixels / height).clamp(
+        widget.minChildSize,
+        widget.maxChildSize,
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     return OverlayPortal(
       controller: _portal,
       overlayChildBuilder: _buildOverlaySheet,
-      child: widget.child,
+      // Behind the content: a tapped word or button wins, a tap on empty space closes the sheet.
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: widget.open ? widget.onDismiss : null,
+        child: widget.child,
+      ),
     );
   }
 
@@ -72,43 +99,54 @@ class _DictionarySheetHostState extends State<DictionarySheetHost> {
     // DraggableScrollableNotification only fires on drags; report the initial
     // extent so the reader pads for the sheet as soon as it opens.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (widget.open) {
-        widget.onExtentChanged?.call(widget.initialChildSize * height);
-      }
+      if (mounted && widget.open) widget.onExtentChanged?.call(_size * height);
     });
-    return Stack(
-      children: <Widget>[
-        // Transparent tap-catcher: tapping the video/subtitle area dismisses
-        // the sheet cleanly without a dimming scrim.
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: widget.onDismiss,
-          ),
-        ),
-        Align(
-          alignment: AlignmentDirectional.bottomEnd,
-          child: NotificationListener<DraggableScrollableNotification>(
-            onNotification: (notification) {
-              widget.onExtentChanged?.call(notification.extent * height);
-              return false;
-            },
-            child: DraggableScrollableSheet(
-              key: const Key('dictionary-sheet'),
-              initialChildSize: widget.initialChildSize,
-              minChildSize: widget.minChildSize,
-              maxChildSize: widget.maxChildSize,
-              snap: true,
-              builder: (context, scrollController) => Material(
-                type: MaterialType.transparency,
-                child: widget.panel,
-              ),
+    return Align(
+      alignment: AlignmentDirectional.bottomEnd,
+      child: NotificationListener<DraggableScrollableNotification>(
+        onNotification: (notification) {
+          _size = notification.extent;
+          widget.onExtentChanged?.call(notification.extent * height);
+          return false;
+        },
+        child: DraggableScrollableSheet(
+          key: const Key('dictionary-sheet'),
+          controller: _sheet,
+          initialChildSize: _openedAt,
+          minChildSize: widget.minChildSize,
+          maxChildSize: widget.maxChildSize,
+          builder: (context, scrollController) => Material(
+            type: MaterialType.transparency,
+            child: DictionarySheetScope(
+              scrollController: scrollController,
+              onDrag: (pixels) => _resize(pixels, height),
+              child: widget.panel,
             ),
           ),
         ),
-      ],
+      ),
     );
   }
+}
+
+/// Hands the sheet's scroll and resize controls to the panel inside it.
+class DictionarySheetScope extends InheritedWidget {
+  const DictionarySheetScope({
+    super.key,
+    required this.scrollController,
+    required this.onDrag,
+    required super.child,
+  });
+
+  final ScrollController scrollController;
+  final ValueChanged<double> onDrag;
+
+  static DictionarySheetScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<DictionarySheetScope>();
+
+  @override
+  bool updateShouldNotify(DictionarySheetScope oldWidget) =>
+      scrollController != oldWidget.scrollController;
 }
 
 /// Reported sheet height in logical pixels, kept by the reader screen.

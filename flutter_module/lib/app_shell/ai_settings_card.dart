@@ -266,6 +266,17 @@ class _AiSettingsCardState extends State<AiSettingsCard> {
                         'Semua platform memakai bahasa ini untuk terjemahan.',
                   ),
                 ),
+                SwitchListTile(
+                  key: const Key('ai-auto-translate'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Terjemahkan subtitle otomatis'),
+                  subtitle: const Text(
+                    'Memakai kuota API Anda sekali per subtitle, lalu tersimpan offline.',
+                  ),
+                  value: widget.state.autoTranslate,
+                  onChanged: (bool value) =>
+                      setState(() => widget.state.setAutoTranslate(value)),
+                ),
                 const SizedBox(height: 12),
                 for (int index = 0; index < _profiles.length; index++)
                   _profileTile(index),

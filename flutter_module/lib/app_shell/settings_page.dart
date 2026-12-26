@@ -491,8 +491,8 @@ class _DictionarySectionState extends State<DictionarySectionCard> {
           ],
           if (state.dictionaries.isEmpty)
             Text(
-              'Belum ada kamus terpasang. Kamus bawaan dipasang saat aplikasi '
-              'pertama kali dibuka.',
+              'Belum ada kamus terpasang. JMdict (EDRDG, CC BY-SA) berisi arti '
+              'dalam bahasa Inggris, sekitar 10 MB unduhan.',
               style: tokens.text.labelMedium,
             )
           else
@@ -536,6 +536,13 @@ class _DictionarySectionState extends State<DictionarySectionCard> {
             spacing: 8,
             runSpacing: 8,
             children: <Widget>[
+              if (state.dictionaryMissing)
+                FilledButton.icon(
+                  key: const Key('dictionary-download'),
+                  onPressed: progress != null ? null : state.downloadDictionary,
+                  icon: const Icon(Icons.download_rounded, size: 18),
+                  label: const Text('Unduh JMdict'),
+                ),
               OutlinedButton.icon(
                 key: const Key('dictionary-refresh'),
                 onPressed: state.refreshDictionaries,
@@ -731,7 +738,7 @@ class _AnkiSectionState extends State<_AnkiSection> {
             initialValue: deckNames.contains(_deck) ? _deck : null,
             decoration: const InputDecoration(labelText: 'Deck tujuan'),
             hint: Text(state.ankiStatus == AnkiStatus.ready
-                ? 'Pilih deck'
+                ? 'Otomatis (Hiyori)'
                 : 'Deck tersedia setelah AnkiDroid siap'),
             items: deckNames
                 .map(
@@ -749,7 +756,7 @@ class _AnkiSectionState extends State<_AnkiSection> {
             isExpanded: true,
             initialValue: modelNames.contains(_noteType) ? _noteType : null,
             decoration: const InputDecoration(labelText: 'Tipe catatan'),
-            hint: const Text('Pilih tipe catatan'),
+            hint: const Text('Otomatis (Hiyori)'),
             items: modelNames
                 .map(
                   (String name) => DropdownMenuItem<String>(

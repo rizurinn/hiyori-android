@@ -31,11 +31,11 @@ data class ImportSummary(
 /**
  * Streaming Yomichan dictionary importer.
  *
- * A bank file is read one line at a time (`term_bank_*.json` holds one JSON array per
- * line) and rows are flushed in transactions of [batchSize], so a 400 MB dictionary
- * costs a few kilobytes of heap. Nothing is unzipped to disk.
+ * Published banks (`term_bank_*.json`) are one JSON array of rows on a single line, a few MB
+ * each; hand-made ones may hold one row per line. Both are read one bank at a time and flushed
+ * in transactions of [batchSize]. Nothing is unzipped to disk.
  *
- * Line shapes (Yomichan schema):
+ * Row shapes (Yomichan schema):
  * ```
  * term_bank     ["食べる","たべる","v1",["to eat"],1,"",123]
  * term_meta_bank ["食べる","pitch",{"reading":"たべる","pitches":[1]}]
@@ -59,6 +59,8 @@ class YomichanImporter(
         var processed = 0
 
         val pending = ArrayList<DictionaryTermRow>(batchSize)
+        var filesDone = 0
+        fun report() = onProgress(ImportProgress(processed, terms, metaApplied, filesDone.toFloat() / files.size))
 
         fun flush() {
             if (pending.isEmpty()) return
@@ -69,49 +71,60 @@ class YomichanImporter(
 
         for (file in files.filter { it.kind == BankKind.TERM }) {
             file.readLines { line ->
-                processed++
-                val parsed = parseTermLine(line)
-                if (parsed == null) {
-                    skipped++
-                } else {
-                    pending += parsed
-                    if (pending.size >= batchSize) flush()
+                for (row in rowsOf(line)) {
+                    processed++
+                    val parsed = row?.let(::parseTerm)
+                    if (parsed == null) {
+                        skipped++
+                    } else {
+                        pending += parsed
+                        if (pending.size >= batchSize) flush()
+                    }
                 }
-                if (processed % 500 == 0) onProgress(ImportProgress(processed, terms, metaApplied, 0f))
             }
+            filesDone++
+            report()
         }
         flush()
 
         for (file in files.filter { it.kind == BankKind.META }) {
             file.readLines { line ->
-                processed++
-                val applied = parseMetaLine(line)?.let { (expression, pitch, frequency) ->
-                    sink.applyMeta(dictionaryId, expression, pitch, frequency)
-                } ?: 0
-                if (applied == 0) skipped++ else metaApplied += applied
-                if (processed % 500 == 0) onProgress(ImportProgress(processed, terms, metaApplied, 0f))
+                for (row in rowsOf(line)) {
+                    processed++
+                    val applied = row?.let(::parseMeta)?.let { (expression, pitch, frequency) ->
+                        sink.applyMeta(dictionaryId, expression, pitch, frequency)
+                    } ?: 0
+                    if (applied == 0) skipped++ else metaApplied += applied
+                }
             }
+            filesDone++
+            report()
         }
 
         onProgress(ImportProgress(processed, terms, metaApplied, 1f))
         return ImportSummary(termsImported = terms, metaApplied = metaApplied, skippedLines = skipped, batches = batches)
     }
 
-    private fun parseTermLine(raw: String): DictionaryTermRow? {
-        val line = sanitize(raw)
-        if (line.isBlank()) return null
-        val fields = MiniJson.arrayOrNull(line) ?: return null
+    /** Rows on one line: a whole bank, a single row, or one null for text that is neither. */
+    private fun rowsOf(raw: String): List<List<Any?>?> {
+        val parsed = MiniJson.arrayOrNull(sanitize(raw)) ?: return listOf(null)
+        return if (parsed.firstOrNull() is List<*>) parsed.map { it as? List<Any?> } else listOf(parsed)
+    }
+
+    private fun parseTerm(fields: List<Any?>): DictionaryTermRow? {
         if (fields.size < 2) return null
         val expression = fields.getOrNull(0) as? String ?: return null
         val reading = fields.getOrNull(1) as? String ?: return null
         if (expression.isEmpty()) return null
 
-        val rules = asStringList(fields.getOrNull(3))
         val score = (fields.getOrNull(4) as? Double)?.toInt()
         val glossary = fields.getOrNull(5)
         val definitions = asStringList(glossary)
         if (definitions.isEmpty()) return null
-        val tags = asStringList(fields.getOrNull(2)) + rules
+        // "v1 vt" and ["v1","vt"] both occur. "forms" rows list spellings, not meanings.
+        val tags = (asStringList(fields.getOrNull(2)) + asStringList(fields.getOrNull(3)))
+            .flatMap { it.split(' ') }.distinct()
+        if ("forms" in tags) return null
 
         val glossaryJson = buildString {
             append("{\"senses\":[{\"pos\":[")
@@ -130,14 +143,16 @@ class YomichanImporter(
             partOfSpeech = pos.wireName(),
             pitchJson = null,
             glossaryJson = glossaryJson,
-            frequencyRank = score ?: 999999,
+            // Yomichan scores grow with importance, ranks shrink with it.
+            frequencyRank = when {
+                score == null -> 999_999
+                score > 0 -> 100
+                else -> 999_999 - score
+            },
         )
     }
 
-    private fun parseMetaLine(raw: String): Triple<String, String?, Int?>? {
-        val line = sanitize(raw)
-        if (line.isBlank()) return null
-        val fields = MiniJson.arrayOrNull(line) ?: return null
+    private fun parseMeta(fields: List<Any?>): Triple<String, String?, Int?>? {
         val expression = fields.getOrNull(0) as? String ?: return null
         val mode = fields.getOrNull(1) as? String ?: return null
         val payload = fields.getOrNull(2)

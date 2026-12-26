@@ -56,16 +56,7 @@ class _CardsPageState extends State<CardsPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          switch (result) {
-            null => 'Ekspor Anki dibatalkan.',
-            AnkiExportResult(fallback: true) =>
-              'AnkiDroid tidak menerima ${result.total} catatan; cadangan CSV sudah disimpan.',
-            AnkiExportResult() =>
-              '${result.exported}/${result.total} catatan dikirim ke '
-                  '${result.deck.isEmpty ? state.ankiMapping.deckName : result.deck}.',
-          },
-        ),
+        content: Text(result?.message ?? 'Belum ada kata untuk dikirim.'),
       ),
     );
   }
@@ -283,14 +274,7 @@ class _CardsPageState extends State<CardsPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          result == null
-              ? 'Ekspor Anki dibatalkan.'
-              : result.fallback
-              ? 'AnkiDroid tidak menerima catatan; cadangan CSV sudah disimpan.'
-              : '${entry.expression} dikirim ke '
-                    '${result.deck.isEmpty ? state.ankiMapping.deckName : result.deck}.',
-        ),
+        content: Text(result?.message ?? 'Belum ada kata untuk dikirim.'),
       ),
     );
   }

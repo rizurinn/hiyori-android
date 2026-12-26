@@ -263,29 +263,48 @@ class AnkiMapping {
   );
 }
 
-/// Result of `ankiExport`; `fallback` means AnkiDroid could not take the notes.
+/// Result of `ankiExport`.
 class AnkiExportResult {
   const AnkiExportResult({
     required this.status,
-    this.fallback = false,
     this.exported = 0,
+    this.skipped = 0,
     this.total = 0,
     this.deck = '',
+    this.error = '',
   });
 
   final String status;
-  final bool fallback;
   final int exported;
+
+  /// Cards the collection already had.
+  final int skipped;
   final int total;
   final String deck;
+  final String error;
 
   factory AnkiExportResult.fromMap(Map<Object?, Object?> map) => AnkiExportResult(
     status: map['status']?.toString() ?? 'unknown',
-    fallback: map['fallback'] == true,
     exported: (map['exported'] as num?)?.toInt() ?? 0,
+    skipped: (map['skipped'] as num?)?.toInt() ?? 0,
     total: (map['total'] as num?)?.toInt() ?? 0,
-    deck: map['deck']?.toString() ?? '',
+    deck: map['deckName']?.toString() ?? '',
+    error: map['error']?.toString() ?? '',
   );
+
+  String get message => switch (AnkiStatus.fromName(status)) {
+    AnkiStatus.ready => [
+      if (exported > 0 || skipped == 0) '$exported kartu masuk ke deck $deck',
+      if (skipped > 0) '$skipped kartu sudah ada di Anki',
+    ].join(', '),
+    AnkiStatus.notInstalled =>
+      'AnkiDroid belum terpasang. $total kata dibagikan sebagai CSV.',
+    AnkiStatus.permissionMissing =>
+      'Izin AnkiDroid belum diberikan. Aktifkan di Pengaturan Android › Aplikasi › Hiyori › Izin.',
+    _ =>
+      '$exported dari $total kartu terkirim. AnkiDroid: $error. '
+          'Buka AnkiDroid sekali, lalu coba lagi.',
+  };
 }
 
 /// Progress event emitted while installing or importing a dictionary.

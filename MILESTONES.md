@@ -27,6 +27,8 @@
 | **alpha03** | AI profile validation, status reporting and subtitle QA | `DEVICE QA PENDING` | Debug gate passed and signed release rebuilt 2026-12-26. |
 | **alpha04** | Phone feedback: light-theme player, AI profiles, catalogue speed, transcript follow | `PHONE CONFIRMED` (follow button: emulator only) | Gate passed 2026-12-26, signed release built |
 | **alpha05** | Real file names for picked videos; emulator QA in the box | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
+| **alpha06** | Resizable word sheet, working dictionaries, whole-subtitle translation | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
+| **alpha07** | AnkiDroid export rewritten against the real provider | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 
 ## Phase 1: Audit, Asset Slimming & Docs Reset
 - [x] Rewrite `CLAUDE.md` for the v2.0 video-player-first / hybrid online-offline architecture (done in `0b8e2d8`).
@@ -129,6 +131,29 @@ Driven by real-device QA on the Galaxy A05s (Android 15): portrait-first study l
 # v2.0 Execution Log
 
 > One entry per verified task. Quote the exact command and its result, or label the result `Not verified:`.
+
+### [2026-12-26] — 0.7.0-alpha07 · AnkiDroid that works
+
+- User confirmed alpha06 on the phone: `dp-free` translations read well, JMdict installs in under a minute.
+- [x] AnkiDroid never worked: the code used `ContentResolver.call("getDeckList")` and friends, which AnkiDroid's provider does not implement, so decks were always empty. Rewritten on the documented tables (`decks`, `models`, `notes`, `notes_v2`, `media`).
+- [x] Deck and note type "Hiyori" are created when missing. A note type without the mapped word field is not used, because it would only give blank cards. A card already in the collection (same word and sentence) is skipped.
+- [x] The permission dialog is awaited and the export continues after "Allow". Failures show AnkiDroid's own reason. CSV is shared only when AnkiDroid is not installed.
+- [x] The card picture used the nearest keyframe (20.8 s for a line at 30 s in the test clip); it now takes the exact frame.
+- [x] Without a dictionary hit, 待っ no longer stores まっ as the reading of 待つ. The particles は and へ are romanised as wa and e.
+- Checked with AnkiDroid 2.25.3 on the emulator: permission, first export, repeat export, mining with audio, picture and translation, stored fields, generated card HTML. The emulator's old WebView crashes, so the card was viewed in Chrome instead.
+- Gate (`/workspace/hiyori-qa17/`): analyze clean, Flutter 226 passed, JVM 178 passed / 7 skipped / 0 failed, lint 0 errors / 51 warnings, wiring 4 passed. Release versionCode 13, 78417690 bytes, SHA-256 `386b233e6e3f4d22908d6d63c6e98bf7e1c54ab27a94813a824584dd93a6341b`.
+
+### [2026-12-26] — 0.7.0-alpha06 · Word sheet, dictionary, whole-subtitle translation
+
+- [x] Word sheet: the drag handle was decoration and the sheet never received its scroll controller. It now resizes, keeps its height, and scrolls the tapped line above itself. An invisible layer swallowed the first tap outside; one tap now moves to another word.
+- [x] Dictionaries: the Yomichan importer expected one row per line, so every published dictionary imported 0 terms. The real JMdict now gives 361345 terms. Scores were also ranked upside down (橋 gave "pons" before "bridge"). JMdict can be downloaded from the word sheet or Settings; an interrupted import stays disabled and is replaced by the next one.
+- [x] Cards can be saved without a dictionary.
+- [x] Every line is translated when a subtitle opens: 30 lines per request, two at a time, nearest to playback first, 3 retries, stop button, setting to turn it off. Cached by line and language, not by model. New prompt asks for natural speech and slang where the original is casual.
+- [x] Portrait no longer draws the subtitle over the video; landscape and PiP still do.
+- Emulator, release build: JMdict installed over the real network (about 8 minutes there), killed half-way once and recovered; 40 lines translated in 2 requests against a stand-in server, then shown again with that server off and no new request.
+- Gate (`/workspace/hiyori-qa16/`): analyze clean, Flutter 223 passed, JVM 176 passed / 7 skipped, lint 0 errors / 48 warnings, wiring 4 passed. Release versionCode 12, 78352154 bytes, SHA-256 `741c752a2df24e159c07efb56104709df2be3f848c8977327c7a593ac8955200`.
+- [ ] Not verified: translation tone with a real model, install time on a phone, AnkiDroid. Dictionaries whose glosses are structured content (default JMdict_english, most monolingual ones) still import no meanings.
+- Emulator tips: `open.sh [apk]` installs and waits; set `http_proxy` to `10.0.2.2:3128` for internet; do not run `flutter test` beside it either (OOM).
 
 ### [2026-12-26] — 0.7.0-alpha05 · Emulator QA inside the box
 

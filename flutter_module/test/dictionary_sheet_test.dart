@@ -222,9 +222,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The sheet starts at 40% of the screen height.
-      expect(reported, closeTo(844 * 0.40, 8));
-      expect(SheetExtent(reported!).padding, greaterThan(844 * 0.40));
+      // The sheet starts at 45% of the screen height.
+      expect(reported, closeTo(844 * 0.45, 8));
+      expect(SheetExtent(reported!).padding, greaterThan(844 * 0.45));
     });
   });
 }

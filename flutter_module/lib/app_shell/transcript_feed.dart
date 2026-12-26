@@ -218,6 +218,34 @@ class _PortraitTranscriptFeedState extends State<PortraitTranscriptFeed> {
       widget.state.activeCueNotifier.addListener(_follow);
       _follow();
     }
+    final state = widget.state;
+    final cue = state.sheetOpen ? state.lookupCue : null;
+    final opened = _sheetExtent == 0 && state.sheetExtent > 0;
+    if (cue != null && (opened || !identical(cue, _sheetCue))) _reveal(cue);
+    _sheetCue = cue;
+    _sheetExtent = state.sheetExtent;
+  }
+
+  SubtitleCue? _sheetCue;
+  double _sheetExtent = 0;
+
+  /// Keeps the line the word sheet talks about above the sheet.
+  void _reveal(SubtitleCue cue) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final box = context.mounted ? context.findRenderObject() : null;
+      final index = widget.state.cues.indexOf(cue);
+      if (box is! RenderBox || !_items.isAttached || index < 0) return;
+      final free =
+          MediaQuery.sizeOf(context).height -
+          widget.state.sheetExtent -
+          box.localToGlobal(Offset.zero).dy;
+      final covered = _positions.itemPositions.value.any(
+        (item) =>
+            item.index == index &&
+            item.itemTrailingEdge * box.size.height > free - 48,
+      );
+      if (covered) _items.jumpTo(index: index);
+    });
   }
 
   @override
@@ -320,7 +348,10 @@ class _PortraitTranscriptFeedState extends State<PortraitTranscriptFeed> {
             children: [
               Expanded(
                 child: Text(
-                  'Transcript · ${state.cues.length} baris',
+                  state.translating
+                      ? 'Menerjemahkan ${state.cueTranslations.length}/${state.cues.length}'
+                      : 'Transcript · ${state.cues.length} baris',
+                  key: const Key('transcript-status'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -331,6 +362,26 @@ class _PortraitTranscriptFeedState extends State<PortraitTranscriptFeed> {
                   ),
                 ),
               ),
+              if (state.translating)
+                IconButton(
+                  key: const Key('translate-stop'),
+                  tooltip: 'Hentikan terjemahan',
+                  constraints: const BoxConstraints.tightFor(width: 40, height: 36),
+                  padding: EdgeInsets.zero,
+                  style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: WidgetStatePropertyAll(Size(40, 36))),
+                  icon: const Icon(Icons.stop_circle_outlined, size: 20),
+                  onPressed: () => setState(state.stopTranslation),
+                )
+              else if (state.cueTranslations.length < state.cues.length)
+                IconButton(
+                  key: const Key('translate-all'),
+                  tooltip: 'Terjemahkan semua baris',
+                  constraints: const BoxConstraints.tightFor(width: 40, height: 36),
+                  padding: EdgeInsets.zero,
+                  style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: WidgetStatePropertyAll(Size(40, 36))),
+                  icon: const Icon(Icons.g_translate, size: 20),
+                  onPressed: state.translateSubtitles,
+                ),
               TextButton.icon(
                 key: const Key('transcript-reading-mode'),
                 style: TextButton.styleFrom(
@@ -371,7 +422,7 @@ class _PortraitTranscriptFeedState extends State<PortraitTranscriptFeed> {
               state.cues.length - 1,
             ),
             initialAlignment: state.activeCueNotifier.value > 0 ? 0.26 : 0,
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+            padding: EdgeInsets.fromLTRB(8, 0, 8, state.sheetOpen ? 24 + state.sheetExtent : 24),
             itemCount: state.cues.length,
             itemBuilder: (context, index) {
               final cue = state.cues[index];
@@ -629,7 +680,14 @@ class _ReadingWord extends StatelessWidget {
             _ => palette.textPrimary,
           };
     final kana = RegExp(r'[ぁ-ヿ]').hasMatch(reading);
-    final romaji = kana ? kanaToRomaji(reading) : '';
+    // The particles は and へ are written ha/he but read wa/e.
+    final romaji = !kana
+        ? ''
+        : token.partOfSpeech == 'particle' && reading.endsWith('は')
+        ? '${kanaToRomaji(reading.substring(0, reading.length - 1))}wa'
+        : token.partOfSpeech == 'particle' && reading == 'へ'
+        ? 'e'
+        : kanaToRomaji(reading);
     final combined = mode == TranscriptReadingMode.furigana;
     final runs = combined && token.ruby.isNotEmpty
         ? token.ruby

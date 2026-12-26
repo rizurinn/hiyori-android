@@ -245,6 +245,30 @@ class AiFallbackTest {
         }
     }
 
+    @Test fun `subtitle batches keep line numbers and survive chatter or a cut-off answer`() {
+        val lines = listOf("もしかしたら", "恋人だってできてるかもね。", "\"え？\"\nなに？")
+        val prompt = client().buildSubtitlePrompt(lines, listOf("昨日の話"), "Chitose", "Bahasa Indonesia")
+        assertTrue(prompt.contains("\"3\": " + JSONObject.quote(lines[2])))
+        assertTrue(prompt.contains("bahasa gaul") && prompt.contains("昨日の話") && prompt.contains("Chitose"))
+        assertEquals(
+            mapOf(0 to "Jangan-jangan", 2 to "\"Hah?\"\nApaan?"),
+            AiTranslationClient.parseLines(
+                "Tentu!\n```json\n{\"1\": \"Jangan-jangan\", \"3\":\"\\\"Hah?\\\"\\nApaan?\", \"9\":\"x\", \"2\":\"dia udah pu",
+                lines.size,
+            ),
+        )
+    }
+
+    @Test fun `subtitle batch falls through to the next platform`() {
+        val calls = mutableListOf<Int>()
+        statusHandler = { if (calls.apply { add(1) }.size == 1) 503 else 200 }
+        val profiles = listOf(profile("a", "A", "openai", "m1"), profile("b", "B", "openai", "m2"))
+        // The loopback answers with an explanation object, which holds no numbered line.
+        val error = runCatching { client().translateLines(profiles, "Bahasa Indonesia", listOf("猫")) }.exceptionOrNull()
+        assertEquals(2, requests.size)
+        assertEquals(AiTranslationClient.CODE_BAD_RESPONSE, (error as AiTranslationClient.AiClientException).code)
+    }
+
     @Test fun `blank key reuses only the same profile and endpoint`() {
         val row = profile("t", "test", "openai", "model", baseUrl="https://example.test/v1")
         val blank = row.copy(apiKey="")

@@ -308,6 +308,13 @@ class LocalStore(context: Context) {
         }
     }
 
+    /** Whole-subtitle translation right after a subtitle opens; spends the user's own API quota. */
+    fun loadAutoTranslate(): Boolean = preferences.getBoolean("ai_auto_translate", true)
+
+    fun saveAutoTranslate(enabled: Boolean) {
+        preferences.edit().putBoolean("ai_auto_translate", enabled).apply()
+    }
+
     fun loadAiTargetLanguage(): String =
         preferences.getString(KEY_AI_TARGET_LANGUAGE, null) ?: "Bahasa Indonesia"
 

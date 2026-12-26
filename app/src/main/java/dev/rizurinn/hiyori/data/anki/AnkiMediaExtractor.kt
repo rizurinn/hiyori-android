@@ -99,10 +99,11 @@ class AnkiMediaExtractor(private val context: Context) {
         val target = File(mediaDir(), "hiyori_${System.currentTimeMillis()}_${positionMs}.jpg")
         return try {
             retriever.setDataSource(context, videoUri)
-            val bitmap: Bitmap = retriever.getFrameAtTime(
-                positionMs.coerceAtLeast(0) * 1000L,
-                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-            ) ?: return null
+            val positionUs = positionMs.coerceAtLeast(0) * 1000L
+            // The nearest keyframe can be ten seconds away, in another scene; use it only as a fallback.
+            val bitmap: Bitmap = retriever.getFrameAtTime(positionUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                ?: retriever.getFrameAtTime(positionUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: return null
             target.outputStream().use { stream ->
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 88, stream)
             }

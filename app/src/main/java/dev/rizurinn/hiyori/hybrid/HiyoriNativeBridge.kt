@@ -68,6 +68,7 @@ class HiyoriNativeBridge(
     private val sources = listOf("ajatt", "jimaku")
     private var pendingResult: MethodChannel.Result? = null
     private var pendingAction: PendingAction? = null
+    private var pendingAnkiPermission: MethodChannel.Result? = null
     private var externalVideoUri: Uri? = initialVideoUri
     private var pendingSubtitleLanguage: StudyLanguage = store.loadLanguage()
     private var pendingSubtitleVideoUri: String? = null
@@ -179,6 +180,11 @@ class HiyoriNativeBridge(
                     result.success(subtitleSourceSettingsPayload())
                 }
                 "explainSentence" -> onIo(result, aiIo) { explainSentence(call) }
+                "translateSubtitles" -> onIo(result, catalogIo) { translateSubtitles(call) }
+                "setAutoTranslate" -> {
+                    store.saveAutoTranslate(call.bool("enabled"))
+                    result.success(null)
+                }
                 "aiProfiles" -> onIo(result) { loadAiProfiles() }
                 "saveAiProfiles" -> onIo(result) { saveAiProfiles(call) }
                 "testAiProfile" -> onIo(result, aiIo) { testAiProfile(call) }
@@ -244,7 +250,7 @@ class HiyoriNativeBridge(
                     val surface = call.string("surface")
                     val pos = call.string("partOfSpeech").takeIf { it.isNotBlank() }
                         ?.let(PartOfSpeech::fromWire)
-                    lookupResult(surface, pos).toPayload()
+                    lookupResult(surface, pos, call.string("baseForm")).toPayload()
                 }
                 "warmDictionary" -> {
                     onIo(result) {
@@ -262,6 +268,11 @@ class HiyoriNativeBridge(
                 }
                 "deleteDictionary" -> onIo(result) {
                     dictionary.deleteDictionary(call.long("id"))
+                    dictionaryList()
+                }
+                "downloadDictionary" -> onIo(result, catalogIo) {
+                    if (!dictionary.isDatabaseReady()) dictionary.ensureReady()
+                    dictionary.downloadJmdict { emitProgress("import", it) }
                     dictionaryList()
                 }
                 "importDictionary" -> launchOpenDocument(
@@ -313,11 +324,13 @@ class HiyoriNativeBridge(
                     )
                 }
                 "ankiFields" -> onIo(result) {
-                    mapOf("fields" to anki.fields(call.long("modelId")))
+                    mapOf("fields" to anki.models().firstOrNull { it.id == call.long("modelId") }?.fields.orEmpty())
                 }
-                "ankiRequestPermission" -> {
-                    activity.requestPermissions(arrayOf(AnkiDroidApi.PERMISSION), AnkiDroidApi.REQUEST_CODE)
+                "ankiRequestPermission" -> if (anki.status() != AnkiStatus.PermissionMissing || pendingAnkiPermission != null) {
                     result.success(ankiStatusName())
+                } else {
+                    pendingAnkiPermission = result
+                    activity.requestPermissions(arrayOf(AnkiDroidApi.PERMISSION), AnkiDroidApi.REQUEST_CODE)
                 }
                 "ankiExport" -> onIo(result) {
                     exportToAnki(call)
@@ -406,6 +419,7 @@ class HiyoriNativeBridge(
                         result.error(
                             when (error) {
                                 is SubtitleWebException -> error.code
+                                is AiTranslationClient.AiClientException -> error.code
                                 is java.net.SocketTimeoutException -> SubtitleWebClient.CODE_TIMEOUT
                                 is java.io.IOException -> SubtitleWebClient.CODE_OFFLINE
                                 else -> "HIYORI_DICTIONARY"
@@ -436,8 +450,8 @@ class HiyoriNativeBridge(
         "dictionaries" to dictionaryList(),
     )
 
-    private fun lookupResult(surface: String, partOfSpeech: PartOfSpeech?): LookupResult {
-        val hits = dictionary.lookup(surface, partOfSpeech)
+    private fun lookupResult(surface: String, partOfSpeech: PartOfSpeech?, lemma: String): LookupResult {
+        val hits = dictionary.lookup(surface, partOfSpeech, lemma)
         if (hits.isEmpty()) {
             return LookupResult(
                 surface = surface,
@@ -487,6 +501,7 @@ class HiyoriNativeBridge(
             "furiganaVisible" to store.loadFuriganaVisible(),
             "pitchVisible" to store.loadPitchVisible(),
             "themeMode" to store.loadThemeMode(),
+            "autoTranslate" to store.loadAutoTranslate(),
             "ankiMapping" to store.loadAnkiMappingJson(),
             "ankiStatus" to ankiStatusName(),
             "sources" to store.loadSources().map(MediaSource::toPayload),
@@ -632,7 +647,8 @@ class HiyoriNativeBridge(
     /** Streams the picked Yomichan archive into SQLite, reporting progress to Flutter. */
     private fun importDictionary(uri: Uri, result: MethodChannel.Result) {
         persistPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION, write = false)
-        onIo(result) {
+        // Not on [io]: a large dictionary takes a minute and readings must keep loading meanwhile.
+        onIo(result, catalogIo) {
             if (!dictionary.isReady()) dictionary.ensureReady { emitProgress("install", it) }
             val title = queryDisplayName(uri)?.substringBeforeLast('.')
             val summary = dictionary.importZip(uri, title) { progress: ImportProgress ->
@@ -742,8 +758,31 @@ class HiyoriNativeBridge(
 
     private var aiCacheStore: AiCacheDb? = null
     private val aiCache: AiCacheDb
-        get() = aiCacheStore ?: AiCacheDb.open(activity.applicationContext).also { aiCacheStore = it }
+        @Synchronized get() = aiCacheStore ?: AiCacheDb.open(activity.applicationContext).also { aiCacheStore = it }
     private val aiClient = AiTranslationClient()
+    // A batch of lines takes a model far longer than one sentence.
+    private val subtitleAi = AiTranslationClient(readTimeoutMs = 120_000)
+
+    /** One translation (or null) per line. Cached lines cost nothing; `cacheOnly` never goes online. */
+    private fun translateSubtitles(call: MethodCall): List<String?> {
+        fun strings(name: String) = (call.argument<List<*>>(name) ?: emptyList<Any?>()).map { it.toString() }
+        val lines = strings("lines")
+        val language = store.loadAiTargetLanguage()
+        // The key leaves the model out: switching models must not translate a whole episode again.
+        fun key(line: String) = AiCacheDb.cacheKey(line, "subtitle-1", language)
+        val known = lines.map { aiCache.get(key(it))?.translation }.toMutableList()
+        val missing = known.indices.filter { known[it] == null }
+        if (missing.isEmpty() || call.bool("cacheOnly")) return known
+        val answers = subtitleAi.translateLines(
+            store.loadAiProfiles(), language, missing.map(lines::get), strings("context"), call.string("title"),
+        )
+        for ((index, text) in answers) {
+            val line = missing[index]
+            known[line] = text
+            aiCache.put(key(lines[line]), dev.rizurinn.hiyori.data.AiExplanation(text, "", emptyList()))
+        }
+        return known
+    }
 
     /** Cached-first sentence explanation with multi-platform fallback (Phase 6):
      * a cache hit answers offline with zero API spend; a miss walks the enabled
@@ -759,7 +798,7 @@ class HiyoriNativeBridge(
         val surface = call.string("surface")
         val reading = call.string("reading")
         val primary = profiles.first { it.enabled && it.isConfigured }
-        val key = AiCacheDb.cacheKey(sentence, primary.model, targetLanguage)
+        val key = AiCacheDb.cacheKey(sentence, primary.model + "#tone-1", targetLanguage)
         aiCache.get(key)?.let { hit ->
             return mapOf(
                 "cached" to true,
@@ -1061,86 +1100,46 @@ class HiyoriNativeBridge(
      * frame skips the image field, and without AnkiDroid the caller still gets
      * the TSV fallback with the same text fields.
      */
+    /** Android's answer to the AnkiDroid permission dialog. */
+    fun onRequestPermissionsResult(requestCode: Int) {
+        if (requestCode != AnkiDroidApi.REQUEST_CODE) return
+        pendingAnkiPermission?.success(ankiStatusName())
+        pendingAnkiPermission = null
+    }
+
     private fun mineToAnki(call: MethodCall): Map<String, Any?> {
         val record = call.toVocabularyRecord()
         require(record.expression.isNotBlank() || record.sentence.isNotBlank()) {
             "Kartu kosong: pilih kata atau kalimat dulu."
         }
-        val mapping = mappingFrom(call.argument<String>("mapping"))
-        val withMedia = call.bool("withMedia") || call.argumentsMap()["withMedia"] == null
-        val extractor = AnkiMediaExtractor(activity.applicationContext)
-        extractor.pruneStale()
+        if (anki.status() != AnkiStatus.Ready) return mapOf("status" to ankiStatusName(), "exported" to 0)
+        val target = anki.target(mappingFrom(call.argument<String>("mapping")))
+        if (anki.contains(target, record)) {
+            return mapOf("status" to "duplicate", "exported" to 0, "deckName" to target.deck.name)
+        }
 
         var audioName: String? = null
         var imageName: String? = null
-        var audioPath: String? = null
-        var imagePath: String? = null
-        val status = anki.status()
-
         // Prefer the URI the running player actually has: `externalVideoUri` is
         // only set when the video was shared in from another app, so cards
         // mined from a picker-opened video used to lose their audio/frame.
         val videoUri = call.string("videoUri").takeIf { it.isNotBlank() }?.let(Uri::parse)
             ?: externalVideoUri
-        if (status == AnkiStatus.Ready && withMedia && videoUri != null) {
-            val audio = runCatching { extractor.clipAudio(videoUri, record.startMs, record.endMs) }.getOrNull()
-            val frame = runCatching { extractor.frame(videoUri, record.startMs) }.getOrNull()
-            audioPath = audio?.path
-            imagePath = frame?.path
-            audio?.let { file ->
-                audioName = mediaUri(file)?.let { uri ->
-                    anki.addMedia(uri, file.name, "audio/mp4").getOrNull()
-                }
-            }
-            frame?.let { file ->
-                imageName = mediaUri(file)?.let { uri ->
-                    anki.addMedia(uri, file.name, "image/jpeg").getOrNull()
-                }
-            }
+        val withMedia = call.bool("withMedia") || call.argumentsMap()["withMedia"] == null
+        if (withMedia && videoUri != null) {
+            val extractor = AnkiMediaExtractor(activity.applicationContext)
+            extractor.pruneStale()
+            fun import(file: File?) = file?.let(::mediaUri)?.let { anki.addMedia(it, file.name).getOrNull() }
+            audioName = import(runCatching { extractor.clipAudio(videoUri, record.startMs, record.endMs) }.getOrNull())
+            imageName = import(runCatching { extractor.frame(videoUri, record.startMs) }.getOrNull())
         }
-
-        if (status != AnkiStatus.Ready) {
-            return mapOf(
-                "status" to ankiStatusName(),
-                "fallback" to true,
-                "deck" to tsvDeck(listOf(record), mapping),
-                "exported" to 0,
-                "audio" to audioPath,
-                "image" to imagePath,
-            )
-        }
-        val deck = anki.decks().firstOrNull { it.name == mapping.deckName }
-            ?: anki.decks().firstOrNull()
-            ?: return mapOf("status" to "noDeck", "fallback" to true, "exported" to 0)
-        val model = anki.models().firstOrNull { it.name == mapping.noteType }
-            ?: anki.models().firstOrNull()
-            ?: return mapOf("status" to "noDeck", "fallback" to true, "exported" to 0)
-        val notes = anki.fields(model.id)
-        val media = AnkiNoteBuilder.MinedMedia(audioFileName = audioName, imageFileName = imageName)
-        val values = AnkiNoteBuilder.orderedValues(record, mapping, notes, media)
-        return anki.addNote(deck.id, model.id, values).fold(
-            onSuccess = {
-                mapOf(
-                    "status" to "ready",
-                    "fallback" to false,
-                    "exported" to 1,
-                    "noteId" to it,
-                    "deckName" to deck.name,
-                    "audio" to audioName,
-                    "image" to imageName,
-                    "audioPath" to audioPath,
-                    "imagePath" to imagePath,
-                )
-            },
-            onFailure = { error ->
-                mapOf(
-                    "status" to "error",
-                    "fallback" to true,
-                    "exported" to 0,
-                    "error" to error.message,
-                    "deck" to tsvDeck(listOf(record), mapping),
-                )
-            },
+        anki.add(target, record, AnkiNoteBuilder.MinedMedia(audioFileName = audioName, imageFileName = imageName))
+        return mapOf(
+            "status" to "ready",
+            "exported" to 1,
+            "deckName" to target.deck.name,
+            "audio" to audioName,
+            "image" to imageName,
         )
     }
 
@@ -1153,52 +1152,29 @@ class HiyoriNativeBridge(
     }.getOrNull()
 
     private fun exportToAnki(call: MethodCall): Map<String, Any?> {
-        val mapping = mappingFrom(call.argument<String>("mapping"))
         val ids = (call.argument<List<*>>("ids") ?: emptyList<Any?>())
             .mapNotNull { (it as? Number)?.toLong() }
         val all = vocabulary.list()
         val records = if (ids.isEmpty()) all else all.filter { it.id in ids }
-
-        val status = anki.status()
-        if (status != AnkiStatus.Ready) {
-            return mapOf(
-                "status" to ankiStatusName(),
-                "fallback" to true,
-                "deck" to tsvDeck(records, mapping),
-                "exported" to 0,
-                "total" to records.size,
-            )
+        if (anki.status() != AnkiStatus.Ready) {
+            return mapOf("status" to ankiStatusName(), "exported" to 0, "total" to records.size)
         }
 
-        val deck = anki.decks().firstOrNull { it.name == mapping.deckName }
-            ?: anki.decks().firstOrNull()
-        val model = anki.models().firstOrNull { it.name == mapping.noteType }
-            ?: anki.models().firstOrNull()
-        if (deck == null || model == null) {
-            return mapOf(
-                "status" to "noDeck",
-                "fallback" to true,
-                "deck" to tsvDeck(records, mapping),
-                "exported" to 0,
-                "total" to records.size,
-            )
-        }
-        val noteFields = anki.fields(model.id)
+        val target = anki.target(mappingFrom(call.argument<String>("mapping")))
         var exported = 0
+        var skipped = 0
         var firstError: String? = null
         records.forEach { record ->
-            val values = AnkiNoteBuilder.orderedValues(record, mapping, noteFields)
-            val outcome = anki.addNote(deck.id, model.id, values)
-            outcome.onSuccess { exported++ }
-                .onFailure { if (firstError == null) firstError = it.message }
+            runCatching {
+                if (anki.contains(target, record)) skipped++ else { anki.add(target, record); exported++ }
+            }.onFailure { if (firstError == null) firstError = it.message ?: it.javaClass.simpleName }
         }
         return mapOf(
-            "status" to if (firstError == null) "ready" else "partial",
-            "fallback" to false,
+            "status" to if (firstError == null) "ready" else "error",
             "exported" to exported,
+            "skipped" to skipped,
             "total" to records.size,
-            "deck" to "",
-            "deckName" to deck.name,
+            "deckName" to target.deck.name,
             "error" to firstError,
         )
     }
