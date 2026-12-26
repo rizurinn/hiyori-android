@@ -377,7 +377,6 @@ class HiyoriNativeBridge(
                     call.argument<Number>("speed")?.toFloat()?.let(store::savePlaybackSpeed)
                     call.argument<Number>("volume")?.toFloat()?.let(store::savePlayerVolume)
                     call.argument<Number>("seekIntervalMs")?.toLong()?.let(store::saveSeekIntervalMs)
-                    call.string("videoAspect").takeIf { it.isNotBlank() }?.let(store::saveVideoAspect)
                     result.success(null)
                 }
                 "savePlaybackPosition" -> {
@@ -499,7 +498,6 @@ class HiyoriNativeBridge(
             "playbackSpeed" to store.loadPlaybackSpeed(),
             "playerVolume" to store.loadPlayerVolume(),
             "seekIntervalMs" to store.loadSeekIntervalMs(),
-            "videoAspect" to store.loadVideoAspect(),
             "cards" to store.loadCards().map(MiningCard::toPayload),
             "vocabulary" to vocabularyList(),
             "readerFontScale" to store.loadReaderFontScale(),

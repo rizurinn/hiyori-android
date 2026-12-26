@@ -83,11 +83,6 @@ class HudVisibility extends ChangeNotifier {
     }
   }
 
-  void hide() {
-    _timer?.cancel();
-    _setVisible(false);
-  }
-
   @override
   void dispose() {
     _timer?.cancel();
@@ -230,4 +225,111 @@ class PlayerSpeedButton extends StatelessWidget {
       },
     );
   }
+}
+
+/// Landscape double-tap feedback: which way playback jumped and by how much, on that side.
+class SeekFlash extends StatefulWidget {
+  const SeekFlash({super.key});
+
+  @override
+  State<SeekFlash> createState() => SeekFlashState();
+}
+
+class SeekFlashState extends State<SeekFlash>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _run = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 800),
+  );
+  int _totalMs = 0;
+
+  /// Shows a jump of [deltaMs]. Repeating it the same way adds up while the last one shows.
+  void show(int deltaMs) {
+    final adds = _run.isAnimating && _totalMs.sign == deltaMs.sign;
+    setState(() => _totalMs = adds ? _totalMs + deltaMs : deltaMs);
+    _run.forward(from: adds ? 0.15 : 0);
+  }
+
+  @override
+  void dispose() {
+    _run.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: AnimatedBuilder(
+      animation: _run,
+      builder: (context, _) {
+        if (!_run.isAnimating) return const SizedBox.shrink();
+        final t = _run.value;
+        final back = _totalMs < 0;
+        final seconds = _totalMs.abs() ~/ 1000;
+        return Opacity(
+          opacity: (t < 0.15 ? t / 0.15 : (1 - t) / 0.3).clamp(0.0, 1.0),
+          child: Align(
+            alignment: back ? Alignment.centerLeft : Alignment.centerRight,
+            child: FractionallySizedBox(
+              widthFactor: 0.34,
+              heightFactor: 1,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final curve = Radius.elliptical(
+                    box.maxWidth * 0.4,
+                    box.maxHeight / 2,
+                  );
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0x66000000),
+                      borderRadius: back
+                          ? BorderRadius.horizontal(right: curve)
+                          : BorderRadius.horizontal(left: curve),
+                    ),
+                    child: Semantics(
+                      liveRegion: true,
+                      label: '${back ? 'Mundur' : 'Maju'} $seconds detik',
+                      excludeSemantics: true,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          RotatedBox(
+                            quarterTurns: back ? 2 : 0,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (var i = 0; i < 3; i++)
+                                  Opacity(
+                                    // A highlight runs through the arrows twice.
+                                    opacity:
+                                        ((t * 6).floor() % 3) == i ? 1 : 0.4,
+                                    child: const Icon(
+                                      Icons.play_arrow_rounded,
+                                      color: Colors.white,
+                                      size: 30,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '$seconds detik',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
 }

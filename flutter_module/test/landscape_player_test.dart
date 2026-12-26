@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hiyori_flutter/main.dart';
+import 'package:hiyori_flutter/player/player_hud.dart';
 import 'package:hiyori_flutter/theme/hiyori.dart';
 import 'package:hiyori_flutter/vocabulary/vocabulary_models.dart';
 import 'package:material_ui/material_ui.dart';
@@ -35,7 +36,11 @@ void main() {
     messenger.setMockMethodCallHandler(hiyoriSystemChannel, null);
   });
 
-  Future<void> pump(WidgetTester t, {Size size = const Size(800, 360)}) async {
+  Future<void> pump(
+    WidgetTester t, {
+    Size size = const Size(800, 360),
+    Widget surface = const SizedBox.expand(key: Key('video')),
+  }) async {
     t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -46,7 +51,7 @@ void main() {
           body: PlayerCard(
             state: state,
             fullscreen: true,
-            surfaceBuilder: (_) => const SizedBox.expand(key: Key('video')),
+            surfaceBuilder: (_) => surface,
           ),
         ),
       ),
@@ -87,6 +92,74 @@ void main() {
     await t.pump(const Duration(milliseconds: 350));
     expect(t.widget<AnimatedOpacity>(hud).opacity, 1);
     player.hud.setPlaying(false);
+  });
+
+  testWidgets('one tap brings hidden controls back over a tappable native view', (
+    t,
+  ) async {
+    await pump(
+      t,
+      // Stands in for AndroidView, whose recognizer sits deepest in the gesture arena.
+      surface: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () {}),
+    );
+    final hud = find.byKey(const Key('player-hud'));
+    final player = t.state(find.byType(PlayerCard)) as dynamic;
+    player.hud.setPlaying(true);
+    await t.pump(const Duration(seconds: 3));
+    await t.pumpAndSettle();
+    expect(t.widget<AnimatedOpacity>(hud).opacity, 0);
+    await t.tapAt(const Offset(120, 180));
+    await t.pump(const Duration(milliseconds: 350));
+    expect(t.widget<AnimatedOpacity>(hud).opacity, 1);
+    player.hud.setPlaying(false);
+  });
+
+  Future<void> doubleTap(WidgetTester t, Offset at) async {
+    await t.tapAt(at);
+    await t.pump(const Duration(milliseconds: 60));
+    await t.tapAt(at);
+    await t.pump(const Duration(milliseconds: 150));
+  }
+
+  testWidgets('double tap shows the jump on its side and adds up', (t) async {
+    await pump(t);
+    final player = t.state(find.byType(PlayerCard)) as dynamic;
+    player.hud.setPlaying(true);
+    await t.pump(const Duration(seconds: 3));
+    await t.pumpAndSettle();
+    await doubleTap(t, const Offset(700, 180));
+    expect(t.getCenter(find.text('10 detik')).dx, greaterThan(500));
+    await doubleTap(t, const Offset(700, 180));
+    expect(find.text('20 detik'), findsOneWidget);
+    await doubleTap(t, const Offset(100, 180));
+    expect(t.getCenter(find.text('10 detik')).dx, lessThan(300));
+    final hud = find.byKey(const Key('player-hud'));
+    expect(
+      t.widget<AnimatedOpacity>(hud).opacity,
+      0,
+      reason: 'seeking does not call the controls up',
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('detik'), findsNothing);
+    player.hud.setPlaying(false);
+  });
+
+  testWidgets('no lock or skip buttons, and no label in portrait', (t) async {
+    await pump(t);
+    for (final icon in [
+      Icons.lock_open,
+      Icons.replay_10,
+      Icons.forward_10,
+    ]) {
+      expect(find.byIcon(icon), findsNothing);
+    }
+    expect(find.byIcon(Icons.skip_previous), findsOneWidget);
+    expect(find.byIcon(Icons.skip_next), findsOneWidget);
+    state.playerOrientation = 'portrait';
+    await pump(t, size: const Size(360, 800));
+    expect(find.byType(SeekFlash), findsNothing);
+    expect(find.byKey(const Key('player-resize')), findsNothing);
+    expect(find.byIcon(Icons.replay_10), findsNothing);
   });
 
   testWidgets('language, place and blur', (t) async {

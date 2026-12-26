@@ -95,33 +95,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   value: state.pauseOnLookup,
                   onChanged: state.setPauseOnLookup,
                 ),
-                const SizedBox(height: HiyoriSpace.xs),
-                const Text(
-                  'Rasio video',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: HiyoriSpace.xs),
-                Wrap(
-                  key: const Key('settings-video-aspect'),
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: <String>['auto', ...videoAspectPresets.keys]
-                      .map(
-                        (String mode) => ChoiceChip(
-                          key: Key('settings-aspect-$mode'),
-                          selected: state.videoAspectMode == mode,
-                          label: Text(mode == 'auto' ? 'Auto' : mode),
-                          onSelected: (_) => state.setVideoAspectMode(mode),
-                        ),
-                      )
-                      .toList(),
-                ),
-                const SizedBox(height: HiyoriSpace.xs),
-                Text(
-                  'Auto mengikuti ukuran frame video; preset memaksa kotak video '
-                  'memakai rasio itu di mode potret.',
-                  style: TextStyle(color: _paletteOf(context).textMuted),
-                ),
               ],
             ),
           )),

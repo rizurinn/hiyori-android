@@ -71,6 +71,7 @@ void main() {
   test('player handoff retains A-B repeat boundaries', () {
     const snapshot = PlayerSnapshot(positionMs: 3500, isPlaying: true);
     final handoff = PlayerHandoff.fromSnapshot(
+      'content://video',
       snapshot,
       repeatStartMs: 1000,
       repeatEndMs: 4000,

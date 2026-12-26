@@ -6,7 +6,7 @@ import 'package:hiyori_flutter/main.dart';
 import 'package:hiyori_flutter/theme/hiyori_theme.dart';
 
 /// Regression tests for the v2.0.1 fixes: the video box follows the real frame
-/// size (or a user preset) instead of a hardcoded 16:9, and the shell no longer
+/// size instead of a hardcoded 16:9, and the shell no longer
 /// rebuilds MaterialApp + ThemeData on every AppState notification.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -37,39 +37,22 @@ void main() {
   });
 
   group('effectiveVideoAspect', () {
-    test('auto uses the decoded frame size and falls back to 16:9', () {
-      expect(effectiveVideoAspect('auto', videoWidth: 640, videoHeight: 480),
+    test('follows the decoded frame size and falls back to 16:9', () {
+      expect(effectiveVideoAspect(videoWidth: 640, videoHeight: 480),
           closeTo(4 / 3, 1e-9));
-      expect(effectiveVideoAspect('auto', videoWidth: 1920, videoHeight: 1080),
-          closeTo(16 / 9, 1e-9));
-      expect(effectiveVideoAspect('auto'), closeTo(16 / 9, 1e-9));
-      expect(effectiveVideoAspect('auto', videoWidth: 0, videoHeight: 1080),
-          closeTo(16 / 9, 1e-9));
-    });
-
-    test('a preset wins over the decoded size', () {
-      expect(effectiveVideoAspect('4:3', videoWidth: 1920, videoHeight: 1080),
-          closeTo(4 / 3, 1e-9));
-      expect(effectiveVideoAspect('9:16', videoWidth: 1920, videoHeight: 1080),
-          closeTo(9 / 16, 1e-9));
-      expect(videoAspectPresets.keys,
-          containsAll(<String>['16:9', '4:3', '1:1', '21:9', '9:16']));
-    });
-
-    test('an unknown mode degrades to auto', () {
-      expect(effectiveVideoAspect('nonsense', videoWidth: 640, videoHeight: 480),
-          closeTo(4 / 3, 1e-9));
+      expect(effectiveVideoAspect(), closeTo(16 / 9, 1e-9));
+      expect(effectiveVideoAspect(videoHeight: 1080), closeTo(16 / 9, 1e-9));
     });
 
     test('a broken container ratio is clamped into a sane range', () {
-      expect(effectiveVideoAspect('auto', videoWidth: 10000, videoHeight: 1),
+      expect(effectiveVideoAspect(videoWidth: 10000, videoHeight: 1),
           lessThanOrEqualTo(3.0));
-      expect(effectiveVideoAspect('auto', videoWidth: 1, videoHeight: 10000),
+      expect(effectiveVideoAspect(videoWidth: 1, videoHeight: 10000),
           greaterThanOrEqualTo(0.3));
     });
   });
 
-  testWidgets('portrait viewport follows the selected ratio', (tester) async {
+  testWidgets('portrait viewport follows the frame size', (tester) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(hiyoriSystemChannel, (call) async => null);
     addTearDown(
@@ -108,38 +91,22 @@ void main() {
     double viewportHeight() =>
         tester.getSize(find.byKey(const Key('portrait-video-viewport'))).height;
 
-    // 390x844 phone: the box follows the ratio but never takes more than 42%
-    // of the screen height (55% for tall portrait ratios) so controls and
-    // transcript keep room.
-    double expectedHeight(double aspect) =>
-        (390 / aspect).clamp(0.0, 844 * (aspect < 1 ? 0.55 : 0.42));
+    final player = tester.state(find.byType(PlayerCard)) as dynamic;
+    Future<void> decoded(int width, int height) async {
+      player.snapshot = PlayerSnapshot(videoWidth: width, videoHeight: height);
+      state.showNotice('');
+      await tester.pump();
+    }
 
-    // Default: 16:9 across a 390 px wide phone.
-    expect(viewportHeight(), closeTo(expectedHeight(16 / 9), 0.5));
+    // Full width of a 390x844 phone, but never more than 42% of its height
+    // (55% for upright video) so controls and transcript keep room.
     expect(viewportHeight(), closeTo(390 * 9 / 16, 0.5));
-
-    await state.setVideoAspectMode('4:3');
-    await tester.pump();
-    expect(state.videoAspectMode, '4:3');
-    // 390 / (4/3) = 292.5, still under the 42% height cap of an 844 px screen.
+    await decoded(640, 480);
     expect(viewportHeight(), closeTo(390 * 3 / 4, 0.5));
-
-    await state.setVideoAspectMode('1:1');
-    await tester.pump();
-    // 390 would exceed the 42% cap (354.48), so the cap wins.
-    expect(viewportHeight(), closeTo(expectedHeight(1), 0.5));
+    await decoded(500, 500);
     expect(viewportHeight(), closeTo(844 * 0.42, 0.5));
-
-    await state.setVideoAspectMode('9:16');
-    await tester.pump();
-    // Tall portrait ratios get the larger 55% cap (464.2), not the full 693.
-    expect(viewportHeight(), closeTo(expectedHeight(9 / 16), 0.5));
+    await decoded(1080, 1920);
     expect(viewportHeight(), closeTo(844 * 0.55, 0.5));
-
-    // The choice is persisted through the existing player-preference bridge.
-    await state.setVideoAspectMode('bogus');
-    await tester.pump();
-    expect(state.videoAspectMode, 'auto');
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -178,25 +145,5 @@ void main() {
       identical(tester.widget(find.byType(MaterialApp)), before),
       isFalse,
     );
-  });
-
-  testWidgets('bootstrap restores the persisted video aspect', (tester) async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(hiyoriChannel, (MethodCall call) async {
-      if (call.method == 'bootstrap') {
-        return <String, Object?>{
-          'language': 'JAPANESE',
-          'videoAspect': '21:9',
-          'cards': <Object?>[],
-        };
-      }
-      return null;
-    });
-
-    final AppState state = AppState();
-    await state.bootstrap();
-    expect(state.videoAspectMode, '21:9');
-
-    state.dispose();
   });
 }

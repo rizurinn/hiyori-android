@@ -30,6 +30,7 @@
 | **alpha06** | Resizable word sheet, working dictionaries, whole-subtitle translation | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 | **alpha07** | AnkiDroid export rewritten against the real provider | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 | **alpha08** | Card media, whole captions, floating landscape controls, bilingual subtitles | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
+| **alpha09** | One-tap controls, seek animation, no lock or skip buttons, always opens in portrait | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 
 ## Phase 1: Audit, Asset Slimming & Docs Reset
 - [x] Rewrite `CLAUDE.md` for the v2.0 video-player-first / hybrid online-offline architecture (done in `0b8e2d8`).
@@ -132,6 +133,19 @@ Driven by real-device QA on the Galaxy A05s (Android 15): portrait-first study l
 # v2.0 Execution Log
 
 > One entry per verified task. Quote the exact command and its result, or label the result `Not verified:`.
+
+### [2026-12-26] — 0.7.0-alpha09 · Player controls after phone feedback
+
+- User confirmed alpha08 on the phone: audio and picture reach Anki, landscape controls hide, no black picture after rotating while paused.
+- [x] One tap brings hidden controls back. The native video view sat deepest in the gesture arena and won every single tap; it no longer takes touches.
+- [x] Controls stay hidden during a jump. A seek buffers for a moment, which was reported as paused and forced the controls up. The app now follows Media3's own play-button rule, so leaving while buffering also pauses and Play restarts a finished video.
+- [x] Lock button and 10 second buttons removed. Double tap in landscape shows moving arrows and "10 detik" on that side and adds up; the native spinner is off there and stays in portrait.
+- [x] Video ratio choice removed from Settings and the player sheet. Portrait follows the video; the fit button stays in landscape.
+- [x] Subtitle search on a Library card opens only the search sheet and links the file to that card.
+- [x] The player always opens in portrait, also after leaving from landscape.
+- [x] Position, A-B repeat and play state of one video no longer carry over to the next video opened. Positions already overwritten by this bug cannot be recovered.
+- Checked on the emulator: every item above except the online download from a Library card (widget test only) and pausing when the app is left while buffering (not tested). The emulator needs 1920 MB of guest memory here; with 2560 MB the box kills it.
+- Gate (`/workspace/hiyori-qa19/`): analyze clean, Flutter 235 passed, JVM 180 passed / 7 skipped / 0 failed, lint 0 errors / 48 warnings, wiring 4 passed. Release versionCode 15, 78532378 bytes, SHA-256 `861a6ab18220d506c5e304093b974472a72756872980c72916dfbd57a9b71e03`.
 
 ### [2026-12-26] — 0.7.0-alpha08 · Card media, whole captions, landscape
 

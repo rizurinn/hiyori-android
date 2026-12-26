@@ -9,7 +9,7 @@ import 'package:hiyori_flutter/theme/hiyori_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Visual evidence for the v2.0.1 layout fixes. Renders the portrait video box
-/// for every aspect mode (plus the decoded-frame case) and the Settings page
+/// and the Settings page
 /// before/after scrolling, then writes PNGs to `HIYORI_SHOTS_DIR`.
 ///
 /// Skipped in the normal suite; run it with:
@@ -73,7 +73,7 @@ void main() {
         ),
       );
 
-  testWidgets('portrait video box for every aspect mode', (tester) async {
+  testWidgets('portrait video box', (tester) async {
     debugDisableShadows = false;
     addTearDown(() => debugDisableShadows = true);
 
@@ -116,20 +116,8 @@ void main() {
         tester.getSize(find.byKey(const Key('portrait-video-viewport'))).height;
 
     // No decoded frame in a widget test: `auto` falls back to 16:9.
-    // The decoded-frame paths are covered by the `effectiveVideoAspect` unit
-    // tests above and by the fixed presets below.
     expect(viewportHeight(), closeTo(390 * 9 / 16, 0.5));
     await capture(tester, 'aspect-auto-fallback-16x9');
-
-    for (final String mode in <String>['16:9', '4:3', '1:1', '21:9', '9:16']) {
-      await state.setVideoAspectMode(mode);
-      await tester.pump();
-      final double aspect = effectiveVideoAspect(mode);
-      final double expected =
-          (390 / aspect).clamp(0.0, 844 * (aspect < 1 ? 0.55 : 0.42));
-      expect(viewportHeight(), closeTo(expected, 0.5), reason: 'mode $mode');
-      await capture(tester, 'aspect-preset-${mode.replaceAll(':', 'x')}');
-    }
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

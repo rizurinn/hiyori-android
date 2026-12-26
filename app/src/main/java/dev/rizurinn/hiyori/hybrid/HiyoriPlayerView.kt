@@ -19,6 +19,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -96,8 +97,8 @@ private class HiyoriPlayerView(
     private val lifecycleObserver = LifecycleEventObserver { _, event ->
         when (event) {
             Lifecycle.Event.ON_STOP -> {
-                resumeGate.onStop(player.isPlaying)
-                if (player.isPlaying) player.playWhenReady = false
+                resumeGate.onStop(isPlaying())
+                if (isPlaying()) player.playWhenReady = false
             }
             Lifecycle.Event.ON_START -> if (resumeGate.onStart()) {
                 player.playWhenReady = true
@@ -123,6 +124,8 @@ private class HiyoriPlayerView(
                     emitPlaybackState()
                     emitProgress()
                 }
+
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = emitPlaybackState()
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     emitPlaybackState()
@@ -179,7 +182,7 @@ private class HiyoriPlayerView(
                 } else {
                     player.duration
                 },
-                "isPlaying" to player.isPlaying,
+                "isPlaying" to isPlaying(),
                 "playbackState" to player.playbackState,
             ),
         )
@@ -189,7 +192,7 @@ private class HiyoriPlayerView(
         emitPlayerEvent(
             "playbackStateChanged",
             mapOf(
-                "isPlaying" to player.isPlaying,
+                "isPlaying" to isPlaying(),
                 "playbackState" to player.playbackState,
                 "speed" to player.playbackParameters.speed,
             ),
@@ -227,7 +230,7 @@ private class HiyoriPlayerView(
                 }
                 "play" -> player.play()
                 "pause" -> player.pause()
-                "togglePlayPause" -> if (player.isPlaying) player.pause() else player.play()
+                "togglePlayPause" -> Util.handlePlayPauseButtonAction(player)
                 "seekTo" -> player.seekTo((args["positionMs"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L)
                 "seekBy" -> player.seekTo(
                     (player.currentPosition + ((args["deltaMs"] as? Number)?.toLong() ?: 0L))
@@ -271,6 +274,10 @@ private class HiyoriPlayerView(
                     selectedTextTrack = null
                     updateSubtitleViewVisibility()
                 }
+                // Landscape shows its own seek feedback instead of the spinner.
+                "setShowBuffering" -> playerView.setShowBuffering(
+                    if (args["enabled"] != false) PlayerView.SHOW_BUFFERING_WHEN_PLAYING else PlayerView.SHOW_BUFFERING_NEVER,
+                )
                 "setSubtitleViewEnabled" -> {
                     // Kept for channel compatibility. Visibility is derived from the selected source:
                     // embedded tracks use Media3, while parsed external files use Hiyori's overlay.
@@ -427,7 +434,7 @@ private class HiyoriPlayerView(
     private fun statePayload(): Map<String, Any?> = mapOf(
         "positionMs" to player.currentPosition.coerceAtLeast(0L),
         "durationMs" to if (player.duration == C.TIME_UNSET) 0L else player.duration.coerceAtLeast(0L),
-        "isPlaying" to player.isPlaying,
+        "isPlaying" to isPlaying(),
         "playbackState" to player.playbackState,
         "speed" to player.playbackParameters.speed,
         "volume" to player.volume,
@@ -459,6 +466,9 @@ private class HiyoriPlayerView(
     } else {
         player.duration
     }
+
+    /** Stays true while a seek buffers, so the controls do not pop up on every jump. */
+    private fun isPlaying(): Boolean = !Util.shouldShowPlayButton(player)
 
     private fun resizeModeName(): String = when (resizeMode) {
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "ZOOM"

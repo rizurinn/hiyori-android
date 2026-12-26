@@ -132,16 +132,6 @@ class LocalStore(context: Context) {
         preferences.edit().putString(KEY_THEME_MODE, mode).apply()
     }
 
-    /** Video box ratio: `auto` (decoded frame size) or a preset like `4:3`. */
-    fun loadVideoAspect(): String =
-        preferences.getString(KEY_VIDEO_ASPECT, "auto").orEmpty().takeIf { it in VIDEO_ASPECT_MODES } ?: "auto"
-
-    fun saveVideoAspect(mode: String) {
-        preferences.edit()
-            .putString(KEY_VIDEO_ASPECT, mode.trim().takeIf { it in VIDEO_ASPECT_MODES } ?: "auto")
-            .apply()
-    }
-
     fun loadAnkiMappingJson(): String? = preferences.getString(KEY_ANKI_MAPPING, null)
 
     fun saveAnkiMappingJson(json: String?) {
@@ -373,10 +363,6 @@ class LocalStore(context: Context) {
         const val KEY_FURIGANA_VISIBLE = "furigana_visible"
         const val KEY_PITCH_VISIBLE = "pitch_visible"
         const val KEY_THEME_MODE = "theme_mode"
-        const val KEY_VIDEO_ASPECT = "video_aspect"
         const val KEY_ANKI_MAPPING = "anki_mapping"
-
-        /** Mirrors `videoAspectPresets` in flutter_module/lib/app_shell.dart. */
-        val VIDEO_ASPECT_MODES = setOf("auto", "16:9", "4:3", "1:1", "21:9", "9:16")
     }
 }

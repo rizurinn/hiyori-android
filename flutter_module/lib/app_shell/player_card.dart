@@ -33,30 +33,46 @@ class _PlayerCardState extends State<PlayerCard> {
   bool get _hasFile => widget.state.subtitleUri != null && widget.state.cues.isNotEmpty;
   String get _fileLabel => (widget.state.subtitleName ?? widget.state.subtitleUri?.split('/').last ?? 'Subtitle')
       .replaceFirst(RegExp(r'^[0-9a-fA-F]{1,8}_'), '');
-  bool _controlsLocked = false;
-  bool _unlockVisible = false;
-  Timer? _unlockTimer;
+  final GlobalKey<SeekFlashState> _seekFlash = GlobalKey<SeekFlashState>();
+  bool? _landscapeApplied;
   bool _repeatSeekInFlight = false;
   int? _repeatStartMs;
   int? _repeatEndMs;
   PlayerHandoff? _pendingHandoff;
 
-  Widget _persistentSurface(String uri) {
-    final builder = widget.surfaceBuilder;
-    if (builder != null) return builder(uri);
-    return KeyedSubtree(
-      key: widget.state.playerSurfaceKey,
-      child: AndroidView(
-        viewType: 'dev.rizurinn.hiyori/player',
-        onPlatformViewCreated: _attachController,
-        creationParams: {'uri': uri},
-        creationParamsCodec: const StandardMessageCodec(),
-      ),
-    );
-  }
+  /// The native view has no touch controls of its own. Hit-testable, it would win every single
+  /// tap from the detector around it, and hidden controls could not be brought back.
+  Widget _persistentSurface(String uri) => IgnorePointer(
+    child: widget.surfaceBuilder?.call(uri) ??
+        KeyedSubtree(
+          key: widget.state.playerSurfaceKey,
+          child: AndroidView(
+            viewType: 'dev.rizurinn.hiyori/player',
+            onPlatformViewCreated: _attachController,
+            creationParams: {'uri': uri},
+            creationParamsCodec: const StandardMessageCodec(),
+          ),
+        ),
+  );
 
   void _onAppStateChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    unawaited(_applyOrientation());
+  }
+
+  /// Fit choice and seek animation belong to landscape. Portrait shows the whole frame and
+  /// keeps the native spinner.
+  Future<void> _applyOrientation() async {
+    final active = controller;
+    final landscape =
+        widget.fullscreen && widget.state.playerOrientation != 'portrait';
+    if (active == null || landscape == _landscapeApplied) return;
+    _landscapeApplied = landscape;
+    await active.setShowBuffering(!landscape);
+    await active.setResizeMode(
+      landscape ? widget.state.landscapeResizeMode : 'FIT',
+    );
   }
 
   @override
@@ -65,7 +81,7 @@ class _PlayerCardState extends State<PlayerCard> {
     widget.state.addListener(_onAppStateChanged);
     _pendingHandoff = widget.state.takePlayerHandoff();
     if (widget.fullscreen) {
-      widget.state.fullscreenExitHandler = _handleFullscreenBack;
+      widget.state.fullscreenExitHandler = _toggleFullscreen;
     }
   }
 
@@ -83,7 +99,6 @@ class _PlayerCardState extends State<PlayerCard> {
     widget.state.removeListener(_onAppStateChanged);
     poller?.cancel();
     positionPoller?.cancel();
-    _unlockTimer?.cancel();
     hud.dispose();
     controller?.dispose();
     isPlayingNotifier.dispose();
@@ -120,6 +135,7 @@ class _PlayerCardState extends State<PlayerCard> {
   Future<void> _attachController(int id) async {
     final active = HiyoriPlayerController(id);
     controller = active;
+    _landscapeApplied = null;
     active.onPlaybackChanged = applyPlaybackState;
     active.onPlaybackProgress = _onNativePlaybackProgress;
     active.onVideoSizeChanged = _onNativeVideoSize;
@@ -130,6 +146,7 @@ class _PlayerCardState extends State<PlayerCard> {
     };
     widget.state.seekHandler = active.seekTo;
     await activeApplyStoredPreferences();
+    await _applyOrientation();
     await active.setSubtitleViewEnabled(false);
     await _loadMediaIfNeeded();
     await _loadSubtitleIfNeeded();
@@ -150,7 +167,6 @@ class _PlayerCardState extends State<PlayerCard> {
     if (handoff.positionMs > 0) await active.seekTo(handoff.positionMs);
     await active.setSpeed(handoff.speed);
     await active.setVolume(handoff.volume);
-    await active.setResizeMode(handoff.resizeMode);
     if (_hasFile) {
       // A new player attaches its parsed file, regardless of old Media3 selection.
       _subtitleRendererExternal = true;
@@ -393,75 +409,6 @@ class _PlayerCardState extends State<PlayerCard> {
     }
   }
 
-  Future<void> _handleFullscreenBack() async {
-    if (_controlsLocked) {
-      _toggleControlsLock();
-      return;
-    }
-    await _toggleFullscreen();
-  }
-
-  void _toggleControlsLock() {
-    if (!widget.fullscreen) return;
-    if (_controlsLocked) {
-      _unlockTimer?.cancel();
-      setState(() {
-        _controlsLocked = false;
-        _unlockVisible = false;
-      });
-      hud.interaction();
-    } else {
-      hud.hide();
-      _controlsLocked = true;
-      _revealUnlock();
-    }
-  }
-
-  void _revealUnlock() {
-    _unlockTimer?.cancel();
-    setState(() => _unlockVisible = true);
-    _unlockTimer = Timer(kHudHoldDuration, () {
-      if (mounted) setState(() => _unlockVisible = false);
-    });
-  }
-
-  // Keep the video subtree mounted. A hidden lock still has a fixed tap target;
-  // the first tap reveals it, the second unlocks. Back always works as well.
-  Widget _lockOverlay(Widget child) => Stack(
-    fit: StackFit.expand,
-    children: [
-      AbsorbPointer(absorbing: _controlsLocked, child: child),
-      if (_controlsLocked)
-        SafeArea(
-          child: Align(
-            alignment: Alignment.topRight,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: SizedBox.square(
-                dimension: 48,
-                child: _unlockVisible
-                    ? IconButton.filled(
-                        key: const Key('player-unlock'),
-                        tooltip: 'Buka kontrol',
-                        color: _paletteOf(context).textOnAccent,
-                        onPressed: _toggleControlsLock,
-                        icon: const Icon(Icons.lock),
-                      )
-                    : Semantics(
-                        button: true,
-                        label: 'Tampilkan tombol kunci',
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: _revealUnlock,
-                        ),
-                      ),
-              ),
-            ),
-          ),
-        ),
-    ],
-  );
-
   void _setRepeatStart() {
     final position = snapshot.positionMs;
     setState(() {
@@ -690,7 +637,6 @@ class _PlayerCardState extends State<PlayerCard> {
     var interval = widget.state.seekIntervalMs;
     var subtitleScale = widget.state.subtitleScale;
     var subtitleBottomPadding = widget.state.subtitleBottomPadding;
-    var aspectMode = widget.state.videoAspectMode;
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -800,7 +746,7 @@ class _PlayerCardState extends State<PlayerCard> {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Seek interval',
+                  'Lompatan ketuk dua kali',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
@@ -814,30 +760,6 @@ class _PlayerCardState extends State<PlayerCard> {
                           onSelected: (_) async {
                             setSheetState(() => interval = value);
                             await _setSeekInterval(value);
-                          },
-                        ),
-                      )
-                      .toList(),
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Rasio video (mode potret)',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  key: const Key('player-aspect-presets'),
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: <String>['auto', ...videoAspectPresets.keys]
-                      .map(
-                        (String mode) => ChoiceChip(
-                          key: Key('player-aspect-$mode'),
-                          selected: aspectMode == mode,
-                          label: Text(mode == 'auto' ? 'Auto' : mode),
-                          onSelected: (_) async {
-                            setSheetState(() => aspectMode = mode);
-                            await widget.state.setVideoAspectMode(mode);
                           },
                         ),
                       )
@@ -935,7 +857,7 @@ class _PlayerCardState extends State<PlayerCard> {
     );
   }();
 
-  /// Seek buttons sit on the bare picture, so they bring their own backdrop.
+  /// Cue buttons sit on the bare picture, so they bring their own backdrop.
   Widget _onPicture(Widget button) => DecoratedBox(
     decoration: const BoxDecoration(
       color: Color(0x73000000),
@@ -952,7 +874,7 @@ class _PlayerCardState extends State<PlayerCard> {
         IconButton(
           key: const Key('player-back'),
           tooltip: 'Kembali',
-          onPressed: _handleFullscreenBack,
+          onPressed: _toggleFullscreen,
           icon: const Icon(Icons.arrow_back),
         ),
         Expanded(
@@ -975,7 +897,8 @@ class _PlayerCardState extends State<PlayerCard> {
           onPressed: controller == null
               ? null
               : () async {
-                  await controller?.cycleResizeMode();
+                  final mode = await controller?.cycleResizeMode();
+                  if (mode != null) widget.state.landscapeResizeMode = mode;
                   await _poll();
                 },
           icon: const Icon(Icons.fit_screen_outlined, size: 20),
@@ -1022,22 +945,15 @@ class _PlayerCardState extends State<PlayerCard> {
 
     final playerSurface = GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: _controlsLocked
-          ? null
-          : sheetOpen
-          ? widget.state.closeDictionary
-          : toggleHud,
-      onDoubleTapDown: _controlsLocked
-          ? null
-          : (details) {
-              hud.interaction();
-              final width = MediaQuery.sizeOf(context).width;
-              activeController?.seekBy(
-                details.localPosition.dx < width / 2
-                    ? -widget.state.seekIntervalMs
-                    : widget.state.seekIntervalMs,
-              );
-            },
+      onTap: sheetOpen ? widget.state.closeDictionary : toggleHud,
+      onDoubleTapDown: (details) {
+        final width = MediaQuery.sizeOf(context).width;
+        final delta = details.localPosition.dx < width / 2
+            ? -widget.state.seekIntervalMs
+            : widget.state.seekIntervalMs;
+        _seekFlash.currentState?.show(delta);
+        activeController?.seekBy(delta);
+      },
       // Letterbox bars stay black in both themes.
       child: ColoredBox(color: Colors.black, child: LayoutBuilder(
         builder: (context, constraints) => Stack(
@@ -1052,7 +968,7 @@ class _PlayerCardState extends State<PlayerCard> {
               )
             else
               _persistentSurface(uri),
-            if (uri != null && !_controlsLocked && !widget.fullscreen)
+            if (uri != null && !widget.fullscreen)
               Positioned.fill(
                 child: PlayerHud(
                   visibility: hud,
@@ -1060,12 +976,13 @@ class _PlayerCardState extends State<PlayerCard> {
                   onTogglePlay: togglePlayback,
                 ),
               ),
+            if (uri != null && landscape) SeekFlash(key: _seekFlash),
             // Portrait shows every line in the transcript below, so the picture stays clear.
             if (_subtitleRendererExternal && !portrait)
               ListenableBuilder(
                 listenable: hud,
                 builder: (context, _) {
-                  final bars = landscape && hud.visible && !_controlsLocked;
+                  final bars = landscape && hud.visible;
                   return SubtitleOverlay(
                     state: widget.state,
                     topInset: bars ? 52 : 0,
@@ -1121,14 +1038,6 @@ class _PlayerCardState extends State<PlayerCard> {
           );
     final transport = <Widget>[
               IconButton(
-                tooltip: 'Mundur ${widget.state.seekIntervalMs ~/ 1000} detik',
-                onPressed: activeController == null
-                    ? null
-                    : () =>
-                          activeController.seekBy(-widget.state.seekIntervalMs),
-                icon: const Icon(Icons.replay_10),
-              ),
-              IconButton(
                 tooltip: 'Subtitle sebelumnya',
                 onPressed: activeController == null
                     ? null
@@ -1167,14 +1076,6 @@ class _PlayerCardState extends State<PlayerCard> {
                         activeController,
                       ),
                 icon: const Icon(Icons.skip_next),
-              ),
-              IconButton(
-                tooltip: 'Maju ${widget.state.seekIntervalMs ~/ 1000} detik',
-                onPressed: activeController == null
-                    ? null
-                    : () =>
-                          activeController.seekBy(widget.state.seekIntervalMs),
-                icon: const Icon(Icons.forward_10),
               ),
     ];
     final utility = <Widget>[
@@ -1220,7 +1121,7 @@ class _PlayerCardState extends State<PlayerCard> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Seek ${widget.state.seekIntervalMs ~/ 1000}s',
+                  tooltip: 'Pengaturan player',
                   onPressed: activeController == null
                       ? null
                       : _showPlayerSettingsSheet,
@@ -1235,13 +1136,6 @@ class _PlayerCardState extends State<PlayerCard> {
                   color: _repeatEndMs == null ? null : palette.accent,
                   icon: const Icon(Icons.repeat),
                 ),
-                if (widget.fullscreen)
-                  IconButton(
-                    key: const Key('player-lock'),
-                    tooltip: 'Kunci kontrol',
-                    onPressed: _toggleControlsLock,
-                    icon: const Icon(Icons.lock_open),
-                  ),
                 if (widget.fullscreen)
                   IconButton(
                     key: const Key('player-rotate'),
@@ -1293,7 +1187,6 @@ class _PlayerCardState extends State<PlayerCard> {
         if (!widget.fullscreen)
           AspectRatio(
             aspectRatio: effectiveVideoAspect(
-              widget.state.videoAspectMode,
               videoWidth: snapshot.videoWidth,
               videoHeight: snapshot.videoHeight,
             ),
@@ -1302,19 +1195,17 @@ class _PlayerCardState extends State<PlayerCard> {
               child: playerSurface,
             ),
           ),
-        if (!_controlsLocked) ...[
-          const SizedBox(height: 8),
-          seekBar,
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 2,
-            children: transport,
-          ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: utility),
-          ),
-        ],
+        const SizedBox(height: 8),
+        seekBar,
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 2,
+          children: transport,
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: utility),
+        ),
         if (!widget.fullscreen) ...[
           const SizedBox(height: 8),
           if (activeCue == null)
@@ -1418,16 +1309,13 @@ class _PlayerCardState extends State<PlayerCard> {
           ),
           child: ColoredBox(
             color: palette.canvas,
-            child: _lockOverlay(
-              SafeArea(
+            child: SafeArea(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    // The box follows the chosen ratio: `auto` uses the decoded
-                    // frame size (4:3 anime stays 4:3, a 9:16 clip is not forced
-                    // into 16:9), presets override it. Height stays capped so
-                    // controls + transcript keep room on short viewports.
+                    // The box follows the decoded frame size: 4:3 anime stays
+                    // 4:3, a 9:16 clip is not forced into 16:9. Height stays
+                    // capped so controls + transcript keep room.
                     final double aspect = effectiveVideoAspect(
-                      widget.state.videoAspectMode,
                       videoWidth: snapshot.videoWidth,
                       videoHeight: snapshot.videoHeight,
                     );
@@ -1464,7 +1352,6 @@ class _PlayerCardState extends State<PlayerCard> {
                   },
                 ),
               ),
-            ),
           ),
         );
       }
@@ -1490,21 +1377,19 @@ class _PlayerCardState extends State<PlayerCard> {
           height: screen.height,
           child: ColoredBox(
             color: Colors.black,
-            child: _lockOverlay(
-              Stack(
+            child: Stack(
                 fit: StackFit.expand,
                 children: [
                   playerSurface,
                   // Beside the video's gesture detector, whose double tap would delay every button.
-                  if (!_controlsLocked)
                     Theme(
                       data: _overVideoTheme,
                       child: PlayerHud(
                         visibility: hud,
                         isPlaying: isPlayingNotifier,
                         onTogglePlay: togglePlayback,
-                        leading: transport.sublist(0, 2).map(_onPicture).toList(),
-                        trailing: transport.sublist(4).map(_onPicture).toList(),
+                        leading: [_onPicture(transport.first)],
+                        trailing: [_onPicture(transport.last)],
                         top: _titleBar(),
                         bottom: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -1520,7 +1405,7 @@ class _PlayerCardState extends State<PlayerCard> {
                                   child: Row(
                                     mainAxisAlignment:
                                         MainAxisAlignment.spaceBetween,
-                                    children: [transport[3], ...utility],
+                                    children: [transport[2], ...utility],
                                   ),
                                 ),
                               ),
@@ -1531,7 +1416,6 @@ class _PlayerCardState extends State<PlayerCard> {
                     ),
                 ],
               ),
-            ),
           ),
         ),
       );

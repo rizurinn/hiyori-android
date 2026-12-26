@@ -60,14 +60,15 @@ Each native player platform view owns a method channel scoped by its Flutter vie
 | `cycleResizeMode`, `setResizeMode` | Switch or restore Fit, Zoom, and Fill |
 | `getTextTracks` | Return supported internal and external Media3 text tracks |
 | `selectTextTrack`, `disableTextTracks` | Select one text track or put subtitle rendering in `OFF` mode |
+| `setShowBuffering` | Turn the native spinner on (portrait) or off (landscape, which has its own seek animation) |
 | `setSubtitleViewEnabled` | Compatibility method; final visibility is derived from the selected subtitle source |
 | `getState` | Return position, duration, play state, speed, volume, resize mode, subtitle mode, and current text tracks |
 
 `subtitleMode` is one of `OFF`, `NONE`, `EXTERNAL`, or `INTERNAL`. Parsed external files use Hiyori's interactive Flutter overlay; selected embedded tracks use Media3's `SubtitleView`. This avoids drawing an imported subtitle twice. Internal subtitle cues are not yet exposed to the interactive transcript or dictionary pipeline.
 
-The normal and fullscreen routes create separate platform views. Before switching, Flutter captures a `PlayerHandoff` containing position, play state, speed, volume, resize mode, subtitle mode, selected track identity, and A-B repeat boundaries. The new view restores these values and retries track matching while Media3 prepares the item.
+The normal and fullscreen routes create separate platform views. Before switching, Flutter captures a `PlayerHandoff` containing position, play state, speed, volume, subtitle mode, selected track identity, and A-B repeat boundaries. The new view restores these values and retries track matching while Media3 prepares the item.
 
-Fullscreen uses a Flutter control lock that suppresses taps, double-tap seek, and the control bars until the explicit unlock button or Back action is used. A-B repeat is enforced by the Flutter polling loop; it seeks to A when playback reaches B and validates that B is at least 250 ms after A. Neither setting is persisted across application restarts.
+A handoff belongs to one media URI and is dropped when another video is opened. The fit mode is not part of it: portrait always uses Fit and landscape keeps its own choice while the app runs. A-B repeat is enforced by the Flutter polling loop; it seeks to A when playback reaches B and validates that B is at least 250 ms after A. It is not persisted across application restarts.
 
 ### `dev.rizurinn.hiyori/system`
 

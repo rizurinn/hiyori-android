@@ -225,37 +225,38 @@ class TextTrackInfo {
 @immutable
 class PlayerHandoff {
   const PlayerHandoff({
+    required this.uri,
     required this.positionMs,
     required this.wasPlaying,
     required this.speed,
     required this.volume,
-    required this.resizeMode,
     required this.subtitleMode,
     this.selectedTrack,
     this.repeatStartMs,
     this.repeatEndMs,
   });
 
+  final String uri;
   final int positionMs;
   final bool wasPlaying;
   final double speed;
   final double volume;
-  final String resizeMode;
   final String subtitleMode;
   final TextTrackInfo? selectedTrack;
   final int? repeatStartMs;
   final int? repeatEndMs;
 
   factory PlayerHandoff.fromSnapshot(
+    String uri,
     PlayerSnapshot snapshot, {
     int? repeatStartMs,
     int? repeatEndMs,
   }) => PlayerHandoff(
+    uri: uri,
     positionMs: snapshot.positionMs,
     wasPlaying: snapshot.isPlaying,
     speed: snapshot.speed,
     volume: snapshot.volume,
-    resizeMode: snapshot.resizeMode,
     subtitleMode: snapshot.subtitleMode,
     selectedTrack: snapshot.textTracks
         .where((track) => track.selected)
@@ -333,32 +334,12 @@ class PlayerSnapshot {
   );
 }
 
-/// Aspect presets offered in the player sheet and Settings (width / height).
-const Map<String, double> videoAspectPresets = <String, double>{
-  '16:9': 16 / 9,
-  '4:3': 4 / 3,
-  '1:1': 1,
-  '21:9': 21 / 9,
-  '9:16': 9 / 16,
-};
-
-/// Width / height ratio the video viewport should use: the decoded video size
-/// when [mode] is `auto` (or its value is unknown), otherwise the named preset.
+/// Width / height of the portrait video box: the decoded frame size, 16:9 until it is known.
 /// Clamped so a broken container header cannot hand the layout an absurd box.
-double effectiveVideoAspect(
-  String mode, {
-  int videoWidth = 0,
-  int videoHeight = 0,
-}) {
-  if (mode != 'auto') {
-    final double? preset = videoAspectPresets[mode];
-    if (preset != null) return preset;
-  }
-  if (videoWidth > 0 && videoHeight > 0) {
-    return (videoWidth / videoHeight).clamp(0.3, 3.0).toDouble();
-  }
-  return 16 / 9;
-}
+double effectiveVideoAspect({int videoWidth = 0, int videoHeight = 0}) =>
+    videoWidth > 0 && videoHeight > 0
+    ? (videoWidth / videoHeight).clamp(0.3, 3.0).toDouble()
+    : 16 / 9;
 
 class AppState extends ChangeNotifier {
   AppState() {
@@ -497,9 +478,8 @@ class AppState extends ChangeNotifier {
   /// Player orientation preference: `portrait`, `landscape` or `auto` (Phase 6).
   String playerOrientation = 'portrait';
 
-  /// Video box aspect preference: `auto` follows the decoded video size,
-  /// otherwise a key of [videoAspectPresets]. Persisted natively.
-  String videoAspectMode = 'auto';
+  /// Fit of the picture in landscape (`FIT`, `ZOOM`, `FILL`), kept while the app runs.
+  String landscapeResizeMode = 'FIT';
 
   /// True while the activity renders in the Android floating window (PiP).
   bool pipMode = false;
@@ -764,7 +744,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Re-picks the subtitle file of a saved entry.
+  /// Picks the subtitle file of a saved entry, which need not be the loaded video.
   Future<void> relinkSubtitle(LibrarySource source) async {
     relinkPrompt = null;
     try {
@@ -776,8 +756,10 @@ class AppState extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      _applySubtitlePayload(result);
-      notice = '${cues.length} baris ${subtitleName ?? 'subtitle'} dimuat.';
+      if (source.uri == mediaUri) _applySubtitlePayload(result);
+      notice =
+          '${_mapList(result['cues']).length} baris '
+          '${result['name'] ?? 'subtitle'} dimuat.';
       await refreshSources();
     } on PlatformException catch (error) {
       errorMessage = error.message ?? 'Gagal membuka subtitle.';
@@ -809,10 +791,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
   bool get hasMedia => mediaUri != null;
+  /// What the last player left behind, unless another video has been opened since.
   PlayerHandoff? takePlayerHandoff() {
     final handoff = _playerHandoff;
     _playerHandoff = null;
-    return handoff;
+    return handoff?.uri == mediaUri ? handoff : null;
   }
 
   void capturePlayerHandoff(
@@ -820,8 +803,10 @@ class AppState extends ChangeNotifier {
     int? repeatStartMs,
     int? repeatEndMs,
   }) {
-    if (mediaUri == null) return;
+    final uri = mediaUri;
+    if (uri == null) return;
     _playerHandoff = PlayerHandoff.fromSnapshot(
+      uri,
       snapshot,
       repeatStartMs: repeatStartMs,
       repeatEndMs: repeatEndMs,
@@ -855,6 +840,8 @@ class AppState extends ChangeNotifier {
     if (fullscreenPlayer == enabled) return;
     if (!enabled) pipMode = false;
     fullscreenPlayer = enabled;
+    // Every visit starts upright, also after leaving from landscape.
+    if (enabled) playerOrientation = 'portrait';
     notifyListeners();
     try {
       await hiyoriSystemChannel.invokeMethod<void>('setFullscreen', {
@@ -864,7 +851,7 @@ class AppState extends ChangeNotifier {
       // Immersive mode is cosmetic: a host without the channel (widget tests,
       // older activity) must never block playback.
     }
-    // Release the Activity rotation constraint in Library, not the player choice.
+    // Library follows the sensor.
     await _requestOrientation(fullscreenPlayer ? playerOrientation : 'auto');
   }
 
@@ -950,11 +937,6 @@ class AppState extends ChangeNotifier {
       }
       themeMode = HiyoriThemeMode.fromName(map['themeMode']?.toString());
       themeModeListenable.value = themeMode;
-      final String? storedAspect = map['videoAspect']?.toString();
-      videoAspectMode = (storedAspect != null &&
-              (storedAspect == 'auto' || videoAspectPresets.containsKey(storedAspect)))
-          ? storedAspect
-          : 'auto';
       ankiMapping = AnkiMapping.fromJson(map['ankiMapping']?.toString());
       ankiStatus = AnkiStatus.fromName(map['ankiStatus']?.toString());
       // A video shared into Hiyori while the app was cold lands here instead of
@@ -2080,7 +2062,8 @@ class AppState extends ChangeNotifier {
         if (indices.isEmpty) subtitleSearchError = 'Episode tidak ada di ZIP. Kosongkan Ep. untuk melihat semua.';
         final context = navigatorKey.currentContext;
         final index =
-            indices.isEmpty || context == null || !context.mounted || targetUri != mediaUri
+            indices.isEmpty || context == null || !context.mounted ||
+                (linkTo == null && targetUri != mediaUri)
             ? null
             : await showModalBottomSheet<int>(
                 context: context,
@@ -2115,7 +2098,7 @@ class AppState extends ChangeNotifier {
       if (targetUri == mediaUri) {
         _applySubtitlePayload(result);
       }
-      notice = 'Subtitle terpasang · ${cues.length} baris';
+      notice = 'Subtitle terpasang · ${_mapList(result['cues']).length} baris';
       await refreshSources();
       return true;
     } on PlatformException catch (error) {
@@ -2127,19 +2110,17 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Opens the online search sheet for [forSource] (or the active video).
+  /// Opens the online search sheet for [forSource] (or the active video), in place: searching
+  /// from Library never opens the player.
   Future<void> showSubtitleSearchSheet({LibrarySource? forSource}) async {
     final BuildContext? context = navigatorKey.currentContext;
     if (context == null) return;
-    if (forSource != null && forSource.uri != mediaUri) {
-      await openSource(forSource);
-    }
-    if (!context.mounted) return;
-    if (forSource != null && forSource.uri != mediaUri) return;
     _resetSubtitleSearch();
     final title = forSource?.title ?? sourceTitle;
     subtitleEpisode = episodeIn(title);
-    subtitleSearchQuery = mediaUri == null ? '' : subtitleTitle(title);
+    subtitleSearchQuery = forSource == null && mediaUri == null
+        ? ''
+        : subtitleTitle(title);
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -2165,7 +2146,9 @@ class AppState extends ChangeNotifier {
           episode: subtitleEpisode,
           onLocal: () {
             Navigator.of(sheetContext).pop();
-            unawaited(openSubtitle());
+            unawaited(
+              forSource == null ? openSubtitle() : relinkSubtitle(forSource),
+            );
           },
           onSettings: () async {
             Navigator.of(sheetContext).pop();
@@ -2315,23 +2298,6 @@ class AppState extends ChangeNotifier {
     });
   }
 
-  /// Persists the video box aspect: `auto` (follow decoded frame size) or a
-  /// key of [videoAspectPresets]. Stored with the other player preferences.
-  Future<void> setVideoAspectMode(String mode) async {
-    final String next =
-        mode == 'auto' || videoAspectPresets.containsKey(mode) ? mode : 'auto';
-    if (videoAspectMode == next) return;
-    videoAspectMode = next;
-    notifyListeners();
-    try {
-      await hiyoriChannel.invokeMethod<void>('setPlayerPreferences', {
-        'videoAspect': next,
-      });
-    } on Exception {
-      // Host without the channel (widget tests, preview) keeps the value.
-    }
-  }
-
   /// Hands the decoded frame size to the activity so PiP never letterboxes.
   Future<void> updatePipAspectRatio(int width, int height) async {
     if (width <= 0 || height <= 0) return;
@@ -2465,6 +2431,8 @@ class HiyoriPlayerController {
       });
   Future<void> disableTextTracks() =>
       _channel.invokeMethod<void>('disableTextTracks');
+  Future<void> setShowBuffering(bool enabled) =>
+      _channel.invokeMethod<void>('setShowBuffering', {'enabled': enabled});
   Future<void> setSubtitleViewEnabled(bool enabled) => _channel
       .invokeMethod<void>('setSubtitleViewEnabled', {'enabled': enabled});
   Future<void> setSubtitleStyle({

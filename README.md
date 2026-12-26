@@ -38,7 +38,7 @@ The app is SAF-based (no broad storage permissions) and declares only `INTERNET`
 - **Android 12+ manual PiP**: Home backgrounds the app. Pressing the player’s PiP button renders the video full-bleed with a compact subtitle scrim inside the lower edge of the frame (hidden when no cue is active).
 - Imported SRT, VTT, SSA and ASS tracks are rendered from parsed cues in Flutter, independently of native track discovery. Media3 renders selected embedded tracks. The overlay appears in landscape and PiP; portrait keeps the picture clear because the transcript is right below. Off hides it without losing the transcript.
 - Live position and duration from a 200 ms native progress ticker drive the clock and slider (including after ready, seek, rotation and PiP changes).
-- Controls: play/pause, previous/next cue, configurable seek interval, speed, volume/mute, aspect presets in Settings, A-B repeat, subtitle offset, subtitle size/position, control lock. While locked, the top-right unlock icon hides after three seconds. Tap that spot to reveal it and tap again to unlock, or use Back.
+- Controls: play/pause, previous/next cue, double tap left or right to seek (interval configurable; landscape shows an animated label), speed, volume/mute, A-B repeat, subtitle offset, subtitle size/position. The controls hide while playing and a single tap brings them back. The portrait picture follows the video's own ratio; landscape has a fit/fill/stretch button. The player always opens in portrait.
 
 ### Subtitles
 
@@ -74,7 +74,7 @@ Android configuration:
 - Application ID: `dev.rizurinn.hiyori`
 - Minimum Android: API 31 (Android 12)
 - Target / Compile SDK: API 36 (Android 16)
-- Version: `0.7.0-alpha08` (`versionCode 14`)
+- Version: `0.7.0-alpha09` (`versionCode 15`)
 
 Create `local.properties`:
 

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hiyori_flutter/main.dart';
+import 'package:hiyori_flutter/subtitles/subtitle_search_sheet.dart';
 import 'package:hiyori_flutter/theme/hiyori_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -130,7 +131,67 @@ void main() {
     await state.setPreferredOrientation('landscape');
     await state.setFullscreenPlayer(false);
     await state.setFullscreenPlayer(true);
-    expect(system.last.arguments, {'mode': 'landscape'});
+    expect(system.last.arguments, {'mode': 'portrait'});
+    expect(state.playerOrientation, 'portrait');
+  });
+
+  test('a player hands its position only to the same video', () async {
+    await state.openVideo();
+    state.capturePlayerHandoff(const PlayerSnapshot(positionMs: 1254000));
+    expect(state.takePlayerHandoff()?.positionMs, 1254000);
+    state.capturePlayerHandoff(const PlayerSnapshot(positionMs: 1254000));
+    state.mediaUri = 'content://videos/13';
+    expect(state.takePlayerHandoff(), isNull);
+  });
+
+  testWidgets('subtitle search from Library stays in Library', (tester) async {
+    await state.bootstrap();
+    state.mediaUri = 'content://videos/99';
+    final other = state.sources.single;
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: state.navigatorKey,
+        theme: HiyoriTheme.dark(),
+        home: Scaffold(body: LibraryPage(state: state)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    calls.clear();
+    await tester.tap(find.byTooltip('Cari subtitle online'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SubtitleSearchPanel), findsOneWidget);
+    expect(state.subtitleSearchQuery, '12');
+    expect(calls, isNot(contains('openSource')));
+    expect(state.fullscreenPlayer, isFalse);
+    expect(state.mediaUri, 'content://videos/99');
+
+    // The file goes to the entry that asked and leaves the loaded video alone.
+    final linked = <Object?>[];
+    messenger.setMockMethodCallHandler(hiyoriChannel, (call) async {
+      if (call.method == 'refreshSources') return {'sources': [video]};
+      if (call.method != 'downloadSubtitle') return null;
+      linked.add((call.arguments as Map)['videoUri']);
+      return {
+        'uri': 'file:///x.srt',
+        'name': 'x.srt',
+        'cues': [
+          {'startMs': 0, 'endMs': 900, 'text': '一'},
+        ],
+      };
+    });
+    final ok = await state.downloadSubtitle(
+      SubtitleHit.fromMap(const {'title': 'x', 'url': 'https://x/x.srt'}),
+      linkTo: other,
+    );
+    expect(ok, isTrue);
+    expect(linked, [other.uri]);
+    expect(state.cues, isEmpty);
+    expect(state.notice, 'Subtitle terpasang · 1 baris');
+    state.navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
   });
 
   test(
@@ -145,49 +206,6 @@ void main() {
       expect(state.pipMode, isFalse);
     },
   );
-
-  for (final mode in ['portrait', 'landscape']) {
-    testWidgets('lock disappears at 3s but remains recoverable in $mode', (
-      tester,
-    ) async {
-      await state.openVideo();
-      await state.setPreferredOrientation(mode);
-      await render(tester, player(), landscape: mode == 'landscape');
-      final lock = find.byKey(const Key('player-lock'));
-      expect(lock.hitTestable(), findsOneWidget);
-      await tester.pumpAndSettle();
-      await tester.tap(lock);
-      await tester.pump();
-      final unlock = find.byKey(const Key('player-unlock'));
-      expect(unlock, findsOneWidget);
-      final spot = tester.getCenter(unlock);
-      expect(find.byKey(const Key('surface')), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 2999));
-      expect(unlock, findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 1));
-      expect(unlock, findsNothing);
-      await tester.tapAt(const Offset(110, 110));
-      await tester.pump();
-      expect(unlock, findsNothing);
-      expect(lock, findsNothing);
-      await tester.tapAt(spot);
-      await tester.pump();
-      expect(unlock, findsOneWidget);
-      expect(tester.getCenter(unlock), spot);
-      await tester.tap(unlock);
-      await tester.pump();
-      expect(lock, findsOneWidget);
-      expect(unlock, findsNothing);
-      await tester.ensureVisible(lock);
-      await tester.pumpAndSettle();
-      await tester.tap(lock);
-      await tester.pump(const Duration(seconds: 3));
-      await state.fullscreenExitHandler!();
-      await tester.pump();
-      expect(lock, findsOneWidget);
-      expect(state.fullscreenPlayer, isTrue);
-    });
-  }
 
   testWidgets('brief landscape messages do not queue or span the screen', (
     tester,
