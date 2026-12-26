@@ -69,6 +69,7 @@ class HiyoriNativeBridge(
     private var pendingResult: MethodChannel.Result? = null
     private var pendingAction: PendingAction? = null
     private var pendingAnkiPermission: MethodChannel.Result? = null
+    private var pendingExportText: String? = null
     private var externalVideoUri: Uri? = initialVideoUri
     private var pendingSubtitleLanguage: StudyLanguage = store.loadLanguage()
     private var pendingSubtitleVideoUri: String? = null
@@ -300,6 +301,10 @@ class HiyoriNativeBridge(
                     vocabulary.setState(call.long("id"), call.argument<Number>("state")?.toInt() ?: 0)
                     vocabularyList()
                 }
+                "exportSubtitle" -> {
+                    pendingExportText = call.string("text")
+                    launchCreateDocument(PendingAction.EXPORT_SUBTITLE, "application/x-subrip", call.string("name"), result)
+                }
                 "exportVocabularyBackup" -> launchCreateDocument(
                     PendingAction.EXPORT_VOCAB,
                     "application/json",
@@ -363,6 +368,7 @@ class HiyoriNativeBridge(
                     result.success(null)
                 }
                 "setSubtitlePreferences" -> {
+                    store.saveSubtitleDisplay(call.argument("languages"), call.argument("placement"), call.argument("blur"))
                     call.argument<Number>("scale")?.toFloat()?.let(store::saveSubtitleScale)
                     call.argument<Number>("bottomPadding")?.toFloat()?.let(store::saveSubtitleBottomPadding)
                     result.success(null)
@@ -502,6 +508,7 @@ class HiyoriNativeBridge(
             "pitchVisible" to store.loadPitchVisible(),
             "themeMode" to store.loadThemeMode(),
             "autoTranslate" to store.loadAutoTranslate(),
+            "subtitleDisplay" to store.loadSubtitleDisplay(),
             "ankiMapping" to store.loadAnkiMappingJson(),
             "ankiStatus" to ankiStatusName(),
             "sources" to store.loadSources().map(MediaSource::toPayload),
@@ -607,6 +614,16 @@ class HiyoriNativeBridge(
             onIo(result) { exportCards(uri, CardFormat.JSON) }
             return true
         }
+        if (action == PendingAction.EXPORT_SUBTITLE) {
+            val text = pendingExportText.orEmpty()
+            pendingExportText = null
+            onIo(result) {
+                activity.contentResolver.openOutputStream(uri, "wt")?.bufferedWriter(Charsets.UTF_8)?.use { it.write(text) }
+                    ?: error("Lokasi ekspor tidak dapat ditulis.")
+                true
+            }
+            return true
+        }
         if (action == PendingAction.EXPORT_CSV) {
             onIo(result) { exportCards(uri, CardFormat.CSV) }
             return true
@@ -633,6 +650,7 @@ class HiyoriNativeBridge(
                 PendingAction.SUBTITLE,
                 PendingAction.IMPORT_CARDS,
                 PendingAction.EXPORT_JSON,
+                PendingAction.EXPORT_SUBTITLE,
                 PendingAction.EXPORT_CSV -> error("handled before")
                 PendingAction.IMPORT_DICTIONARY -> error("handled before")
                 PendingAction.EXPORT_VOCAB -> exportVocabulary(uri)
@@ -741,6 +759,8 @@ class HiyoriNativeBridge(
         }
         return mapOf(
             "uri" to uri.toString(),
+            // Same dialogue, same id: translations survive a second download of the file.
+            "id" to AiCacheDb.cacheKey(cues.joinToString("\n") { it.text }, "subtitle", language.bcp47),
             "name" to displayName,
             "mimeType" to subtitleMimeType(uri, displayName),
             "language" to language.bcp47,
@@ -768,9 +788,12 @@ class HiyoriNativeBridge(
         fun strings(name: String) = (call.argument<List<*>>(name) ?: emptyList<Any?>()).map { it.toString() }
         val lines = strings("lines")
         val language = store.loadAiTargetLanguage()
-        // The key leaves the model out: switching models must not translate a whole episode again.
-        fun key(line: String) = AiCacheDb.cacheKey(line, "subtitle-1", language)
-        val known = lines.map { aiCache.get(key(it))?.translation }.toMutableList()
+        val rows = strings("rows")
+        val subtitle = call.string("subtitleId")
+        // Per file and row, because the same words can mean something else in another scene. The model
+        // is left out: switching models must not translate a whole episode again.
+        val keys = lines.mapIndexed { i, line -> AiCacheDb.cacheKey("${rows.getOrNull(i)}|$line", "subtitle-2|$subtitle", language) }
+        val known = keys.map { aiCache.get(it)?.translation }.toMutableList()
         val missing = known.indices.filter { known[it] == null }
         if (missing.isEmpty() || call.bool("cacheOnly")) return known
         val answers = subtitleAi.translateLines(
@@ -779,7 +802,7 @@ class HiyoriNativeBridge(
         for ((index, text) in answers) {
             val line = missing[index]
             known[line] = text
-            aiCache.put(key(lines[line]), dev.rizurinn.hiyori.data.AiExplanation(text, "", emptyList()))
+            aiCache.put(keys[line], dev.rizurinn.hiyori.data.AiExplanation(text, "", emptyList()))
         }
         return known
     }
@@ -1114,33 +1137,44 @@ class HiyoriNativeBridge(
         }
         if (anki.status() != AnkiStatus.Ready) return mapOf("status" to ankiStatusName(), "exported" to 0)
         val target = anki.target(mappingFrom(call.argument<String>("mapping")))
-        if (anki.contains(target, record)) {
-            return mapOf("status" to "duplicate", "exported" to 0, "deckName" to target.deck.name)
-        }
-
-        var audioName: String? = null
-        var imageName: String? = null
         // Prefer the URI the running player actually has: `externalVideoUri` is
         // only set when the video was shared in from another app, so cards
         // mined from a picker-opened video used to lose their audio/frame.
-        val videoUri = call.string("videoUri").takeIf { it.isNotBlank() }?.let(Uri::parse)
-            ?: externalVideoUri
+        val video = call.string("videoUri").takeIf { it.isNotBlank() }?.let(Uri::parse) ?: externalVideoUri
         val withMedia = call.bool("withMedia") || call.argumentsMap()["withMedia"] == null
-        if (withMedia && videoUri != null) {
+        val sent = sendToAnki(target, record, video.takeIf { withMedia })
+        return mapOf(
+            "status" to if (sent.state == SentState.PRESENT) "duplicate" else "ready",
+            "exported" to if (sent.state == SentState.ADDED) 1 else 0,
+            "deckName" to target.deck.name,
+            "audio" to sent.media.audioFileName,
+            "image" to sent.media.imageFileName,
+        )
+    }
+
+    private enum class SentState { ADDED, COMPLETED, PRESENT }
+    private class Sent(val state: SentState, val media: AnkiNoteBuilder.MinedMedia)
+
+    /** Adds [record], or gives the card already in Anki the audio and picture it still lacks. */
+    private fun sendToAnki(target: AnkiDroidApi.Target, record: VocabularyRecord, video: Uri?): Sent {
+        val present = anki.find(target, record)
+        if (present != null && (video == null || !anki.lacksMedia(target, present))) {
+            return Sent(SentState.PRESENT, AnkiNoteBuilder.MinedMedia())
+        }
+        val media = if (video == null) AnkiNoteBuilder.MinedMedia() else {
             val extractor = AnkiMediaExtractor(activity.applicationContext)
             extractor.pruneStale()
             fun import(file: File?) = file?.let(::mediaUri)?.let { anki.addMedia(it, file.name).getOrNull() }
-            audioName = import(runCatching { extractor.clipAudio(videoUri, record.startMs, record.endMs) }.getOrNull())
-            imageName = import(runCatching { extractor.frame(videoUri, record.startMs) }.getOrNull())
+            AnkiNoteBuilder.MinedMedia(
+                audioFileName = import(runCatching { extractor.clipAudio(video, record.startMs, record.endMs) }.getOrNull()),
+                imageFileName = import(runCatching { extractor.frame(video, record.startMs) }.getOrNull()),
+            )
         }
-        anki.add(target, record, AnkiNoteBuilder.MinedMedia(audioFileName = audioName, imageFileName = imageName))
-        return mapOf(
-            "status" to "ready",
-            "exported" to 1,
-            "deckName" to target.deck.name,
-            "audio" to audioName,
-            "image" to imageName,
-        )
+        return when {
+            present == null -> { anki.add(target, record, media); Sent(SentState.ADDED, media) }
+            media.isEmpty -> Sent(SentState.PRESENT, media)
+            else -> { anki.complete(target, present, record, media); Sent(SentState.COMPLETED, media) }
+        }
     }
 
     private fun mediaUri(file: File): Uri? = runCatching {
@@ -1161,18 +1195,21 @@ class HiyoriNativeBridge(
         }
 
         val target = anki.target(mappingFrom(call.argument<String>("mapping")))
-        var exported = 0
-        var skipped = 0
+        // Cards store the title only, so the video is found through the library.
+        val withMedia = call.argumentsMap()["withMedia"] != false
+        val videos = if (!withMedia) emptyMap() else store.loadSources().associate { it.title to it.uri }
+        val sent = ArrayList<Sent>()
         var firstError: String? = null
         records.forEach { record ->
-            runCatching {
-                if (anki.contains(target, record)) skipped++ else { anki.add(target, record); exported++ }
-            }.onFailure { if (firstError == null) firstError = it.message ?: it.javaClass.simpleName }
+            runCatching { sent += sendToAnki(target, record, videos[record.sourceTitle]?.let(Uri::parse)) }
+                .onFailure { if (firstError == null) firstError = it.message ?: it.javaClass.simpleName }
         }
         return mapOf(
             "status" to if (firstError == null) "ready" else "error",
-            "exported" to exported,
-            "skipped" to skipped,
+            "exported" to sent.count { it.state == SentState.ADDED },
+            "completed" to sent.count { it.state == SentState.COMPLETED },
+            "skipped" to sent.count { it.state == SentState.PRESENT },
+            "bare" to if (!withMedia) 0 else sent.count { it.state == SentState.ADDED && it.media.isEmpty },
             "total" to records.size,
             "deckName" to target.deck.name,
             "error" to firstError,
@@ -1270,6 +1307,7 @@ class HiyoriNativeBridge(
         IMPORT_CARDS,
         EXPORT_JSON,
         EXPORT_CSV,
+        EXPORT_SUBTITLE,
         IMPORT_DICTIONARY,
         EXPORT_VOCAB,
         IMPORT_VOCAB,

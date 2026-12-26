@@ -564,9 +564,11 @@ class _TranscriptRow extends StatelessWidget {
                       ),
                     if (translation != null && translation.isNotEmpty) ...[
                       const SizedBox(height: 8),
-                      Text(
-                        translation,
+                      TranslationText(
                         key: Key('transcript-translation-$index'),
+                        state: state,
+                        cueIndex: index,
+                        text: translation,
                         style: TextStyle(
                           color: palette.textSecondary,
                           fontSize: 14,

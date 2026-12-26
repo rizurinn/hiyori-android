@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' show max;
+import 'dart:ui' show ImageFilter;
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +21,7 @@ import 'vocabulary/vocabulary_models.dart';
 
 part 'app_shell/player_card.dart';
 part 'app_shell/transcript_feed.dart';
+part 'app_shell/subtitle_overlay.dart';
 part 'app_shell/library_page.dart';
 part 'app_shell/cards_page.dart';
 part 'app_shell/subtitle_sources_card.dart';
@@ -513,6 +516,19 @@ class AppState extends ChangeNotifier {
   final Map<int, String> cueTranslations = <int, String>{};
   final Map<String, AiExplanation> _explanations = <String, AiExplanation>{};
 
+  /// Identifies the dialogue of the open subtitle; translations are stored under it.
+  String subtitleId = '';
+
+  /// Shown over the video: `ja`, `dual` or `id` (the translation alone).
+  String subtitleLanguages = 'ja';
+
+  /// `bottom`, `top`, or `split` (Japanese on top, translation at the bottom).
+  String subtitlePlacement = 'bottom';
+
+  /// Translations stay blurred until tapped.
+  bool blurTranslation = false;
+  final Set<int> revealedCues = <int>{};
+
   /// Translate every line as soon as a subtitle opens. Persisted natively.
   bool autoTranslate = true;
 
@@ -926,6 +942,12 @@ class AppState extends ChangeNotifier {
       furiganaVisible = map['furiganaVisible'] as bool? ?? true;
       pitchVisible = map['pitchVisible'] as bool? ?? true;
       autoTranslate = map['autoTranslate'] != false;
+      final display = map['subtitleDisplay'];
+      if (display is Map) {
+        subtitleLanguages = display['subtitleLanguages']?.toString() ?? 'ja';
+        subtitlePlacement = display['subtitlePlacement']?.toString() ?? 'bottom';
+        blurTranslation = display['blurTranslation'] == true;
+      }
       themeMode = HiyoriThemeMode.fromName(map['themeMode']?.toString());
       themeModeListenable.value = themeMode;
       final String? storedAspect = map['videoAspect']?.toString();
@@ -987,7 +1009,9 @@ class AppState extends ChangeNotifier {
   void _applySubtitlePayload(Map<Object?, Object?> result) {
     cueTranslations.clear();
     _explanations.clear();
+    revealedCues.clear();
     stopTranslation();
+    subtitleId = result['id']?.toString() ?? '';
     lookupCue = null;
     aiExplanation = null;
     selectedLookup = null;
@@ -1197,6 +1221,59 @@ class AppState extends ChangeNotifier {
     translating = false;
   }
 
+  void reveal(int cueIndex) {
+    revealedCues.add(cueIndex);
+    notifyListeners();
+  }
+
+  Future<void> setSubtitleDisplay({
+    String? languages,
+    String? placement,
+    bool? blur,
+  }) async {
+    subtitleLanguages = languages ?? subtitleLanguages;
+    subtitlePlacement = placement ?? subtitlePlacement;
+    blurTranslation = blur ?? blurTranslation;
+    revealedCues.clear();
+    notifyListeners();
+    // Asking for the translation is asking to have one.
+    if (subtitleLanguages != 'ja' && cueTranslations.isEmpty && !translating) {
+      unawaited(translateSubtitles());
+    }
+    try {
+      await hiyoriChannel.invokeMethod<void>('setSubtitlePreferences', {
+        'languages': ?languages,
+        'placement': ?placement,
+        'blur': ?blur,
+      });
+    } on PlatformException {
+      // The choice still holds for this session.
+    }
+  }
+
+  Future<void> exportSubtitle({required bool bilingual}) async {
+    final base = (subtitleName ?? sourceTitle)
+        .replaceFirst(RegExp(r'^[0-9a-f]{1,8}_'), '') // storage prefix
+        .replaceFirst(RegExp(r'\.[A-Za-z0-9]{2,4}$'), '');
+    try {
+      final saved = await hiyoriChannel.invokeMethod<Object?>(
+        'exportSubtitle',
+        {
+          'name': '$base${bilingual ? '.ja-id' : '.id'}.srt',
+          'text': buildSrt(
+            cues,
+            cueTranslations,
+            bilingual: bilingual,
+            offsetMs: subtitleOffsetMs,
+          ),
+        },
+      );
+      if (saved == true) showNotice('Subtitle disimpan.');
+    } on PlatformException catch (error) {
+      showNotice(error.message ?? 'Subtitle gagal disimpan.');
+    }
+  }
+
   /// Translates every line that has no translation yet, nearest to playback first.
   ///
   /// [auto] runs follow the setting and stay silent when no AI platform exists. Finished lines
@@ -1211,6 +1288,8 @@ class AppState extends ChangeNotifier {
       final first = rows.first;
       final result = await hiyoriChannel
           .invokeListMethod<Object?>('translateSubtitles', {
+            'subtitleId': subtitleId,
+            'rows': rows,
             'lines': [for (final row in rows) track[row].text],
             'context': [
               for (var i = first < 3 ? 0 : first - 3; i < first; i++) track[i].text,
@@ -1446,8 +1525,9 @@ class AppState extends ChangeNotifier {
           .join('; '),
       sentence: cue?.text ?? '',
       sourceTitle: sourceTitle,
-      startMs: cue?.startMs ?? 0,
-      endMs: cue?.endMs ?? 0,
+      // Video time, so the clip and picture match a subtitle that was shifted to fit.
+      startMs: cue == null ? 0 : max(0, cue.startMs + subtitleOffsetMs),
+      endMs: cue == null ? 0 : max(0, cue.endMs + subtitleOffsetMs),
       language: language.nativeCode,
       aiTranslation: aiExplanation?.translation ?? (cue == null ? null : translationForCue(cues.indexOf(cue))) ?? '',
     );
@@ -1475,7 +1555,7 @@ class AppState extends ChangeNotifier {
         'ready' => <String>[
           'Kartu masuk ke deck ${result['deckName'] ?? 'Anki'}',
           if (result['audio'] != null) 'audio',
-          if (result['image'] != null) 'frame',
+          if (result['image'] != null) 'gambar',
         ].join(' + '),
         'duplicate' => 'Kartu ini sudah ada di Anki.',
         'permissionMissing' =>
@@ -1759,6 +1839,7 @@ class AppState extends ChangeNotifier {
     try {
       final result = await _askAnki('ankiExport', {
         'mapping': ankiMapping.toJson(),
+        'withMedia': ankiMediaEnabled,
         'ids': selected.map((entry) => entry.id).toList(growable: false),
       });
       final AnkiExportResult export = AnkiExportResult.fromMap(
@@ -2803,6 +2884,33 @@ class SectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return HiyoriSectionCard(title: title, child: child);
   }
+}
+
+/// The open subtitle as `.srt`, with untranslated lines left out unless [bilingual].
+String buildSrt(
+  List<SubtitleCue> cues,
+  Map<int, String> translations, {
+  required bool bilingual,
+  int offsetMs = 0,
+}) {
+  String time(int ms) {
+    final t = max(0, ms + offsetMs);
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${two(t ~/ 3600000)}:${two(t ~/ 60000 % 60)}:${two(t ~/ 1000 % 60)}'
+        ',${(t % 1000).toString().padLeft(3, '0')}';
+  }
+
+  final out = StringBuffer();
+  var number = 0;
+  for (final (index, cue) in cues.indexed) {
+    final translation = translations[index];
+    if (translation == null && !bilingual) continue;
+    out.write(
+      '${++number}\n${time(cue.startMs)} --> ${time(cue.endMs)}\n'
+      '${[if (bilingual) cue.text, ?translation].join('\n')}\n\n',
+    );
+  }
+  return out.toString();
 }
 
 int findActiveCueIndex(

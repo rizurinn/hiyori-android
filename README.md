@@ -34,6 +34,7 @@ The app is SAF-based (no broad storage permissions) and declares only `INTERNET`
 - Opens local videos from the Library in **Portrait first**, with video on top, a synchronized transcript in the middle and transport controls at the bottom.
 - Transcript rows show a clickable `mm:ss` timestamp badge (tap to seek), Japanese tokens with furigana above kanji (toggle **Furigana + Romaji / Kana / Romaji** readings), tap-to-lookup into the dictionary and AI sheet, and AI translation previews once a line has been translated. The active row is highlighted and kept in view.
 - Rotate to **Landscape fullscreen** at any time; one persistent video surface is kept across Portrait / Landscape / PiP so playback never restarts or leaves a ghost frame.
+- In landscape the controls float over a full-size picture. Subtitles there show Japanese, both languages or the translation, at the bottom, at the top or split, and translations can stay blurred until tapped.
 - **Android 12+ manual PiP**: Home backgrounds the app. Pressing the player’s PiP button renders the video full-bleed with a compact subtitle scrim inside the lower edge of the frame (hidden when no cue is active).
 - Imported SRT, VTT, SSA and ASS tracks are rendered from parsed cues in Flutter, independently of native track discovery. Media3 renders selected embedded tracks. The overlay appears in landscape and PiP; portrait keeps the picture clear because the transcript is right below. Off hides it without losing the transcript.
 - Live position and duration from a 200 ms native progress ticker drive the clock and slider (including after ready, seek, rotation and PiP changes).
@@ -50,13 +51,13 @@ The app is SAF-based (no broad storage permissions) and declares only `INTERNET`
 
 - Japanese readings use Kuromoji IPADIC 0.9.0, loaded on first use. Its dictionary is included offline (see META-INF/NOTICE.md and LICENSE.md); readings for names or unusual words may be incomplete. For definitions, download JMdict (about 10 MB, English glosses, EDRDG licence) from Settings or from the word sheet, or import a Yomichan `.zip` with plain-text glosses.
 - IPADIC morphological segmentation, deinflection, SQLite FTS4 dictionary lookups, furigana and pitch-accent rendering.
-- **BYOK AI translation and grammar breakdown** supporting Google Gemini and OpenAI-compatible endpoints (editable Custom Base URL, so OpenRouter, DeepSeek, Groq or local Ollama work). For OpenAI-compatible chat, enter a host, `/v1` base or complete chat endpoint. Both test buttons block edits and show progress. Opening a subtitle translates every line in batches of 30, starting at the playback position; finished lines are cached, so reopening costs nothing. Turn this off with **Terjemahkan subtitle otomatis**. The prompt asks for natural speech and slang where the original is casual. Multiple provider profiles with automatic fallback, **Tes Respons** connection test, and SQLite caching of answers for instant offline reuse.
+- **BYOK AI translation and grammar breakdown** supporting Google Gemini and OpenAI-compatible endpoints (editable Custom Base URL, so OpenRouter, DeepSeek, Groq or local Ollama work). For OpenAI-compatible chat, enter a host, `/v1` base or complete chat endpoint. Both test buttons block edits and show progress. Opening a subtitle translates every line in batches of 30, starting at the playback position; finished lines are cached, so reopening costs nothing. Turn this off with **Terjemahkan subtitle otomatis**. Translations are stored per subtitle file and row and can be exported as `.srt` from the subtitle track sheet. The prompt asks for natural speech and slang where the original is casual. Multiple provider profiles with automatic fallback, **Tes Respons** connection test, and SQLite caching of answers for instant offline reuse.
 
 ### AnkiDroid sentence mining
 
 - The word sheet can be dragged to any height, keeps that height, and moves to another word in one tap. Saving a card works without a dictionary.
 - One-tap mining from the dictionary sheet creates an AnkiDroid note with target word, reading, pitch accent, definition, full Japanese sentence and optional AI translation.
-- Captures a trimmed audio clip (`.m4a`/`.ogg` via `MediaExtractor` + `MediaMuxer`) for the active cue and a video frame screenshot (`.jpg`) at the cue timestamp, passed to AnkiDroid through `FileProvider`.
+- Captures the audio of the line (`.m4a` copied from AAC, otherwise decoded to `.wav`) and the exact video frame (`.jpg`), passed to AnkiDroid through `FileProvider`. Cards sent from the Cards page get them too while the video is in the Library, and cards already in Anki without media are completed.
 - Configurable AnkiDroid field mapping (including audio and image fields), deck and note type.
 
 ## Build and verify
@@ -73,7 +74,7 @@ Android configuration:
 - Application ID: `dev.rizurinn.hiyori`
 - Minimum Android: API 31 (Android 12)
 - Target / Compile SDK: API 36 (Android 16)
-- Version: `0.7.0-alpha07` (`versionCode 13`)
+- Version: `0.7.0-alpha08` (`versionCode 14`)
 
 Create `local.properties`:
 

@@ -308,6 +308,21 @@ class LocalStore(context: Context) {
         }
     }
 
+    /** How imported subtitles are drawn over the video: language, place and hidden translations. */
+    fun loadSubtitleDisplay(): Map<String, Any?> = mapOf(
+        "subtitleLanguages" to (preferences.getString("subtitle_languages", null) ?: "ja"),
+        "subtitlePlacement" to (preferences.getString("subtitle_placement", null) ?: "bottom"),
+        "blurTranslation" to preferences.getBoolean("subtitle_blur", false),
+    )
+
+    fun saveSubtitleDisplay(languages: String?, placement: String?, blur: Boolean?) {
+        preferences.edit().apply {
+            languages?.let { putString("subtitle_languages", it) }
+            placement?.let { putString("subtitle_placement", it) }
+            blur?.let { putBoolean("subtitle_blur", it) }
+        }.apply()
+    }
+
     /** Whole-subtitle translation right after a subtitle opens; spends the user's own API quota. */
     fun loadAutoTranslate(): Boolean = preferences.getBoolean("ai_auto_translate", true)
 

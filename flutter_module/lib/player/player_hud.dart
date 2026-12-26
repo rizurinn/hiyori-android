@@ -95,18 +95,29 @@ class HudVisibility extends ChangeNotifier {
   }
 }
 
-/// Player overlay: dim layer plus the play/pause button, fading with [visibility].
+/// Player overlay: the main play button, fading with [visibility].
+///
+/// Fullscreen adds [top] and [bottom] bars on thin gradients and seek buttons around the play
+/// button. Nothing else is dimmed and empty space lets taps through to the video.
 class PlayerHud extends StatelessWidget {
   const PlayerHud({
     super.key,
     required this.visibility,
     required this.isPlaying,
     required this.onTogglePlay,
+    this.leading = const <Widget>[],
+    this.trailing = const <Widget>[],
+    this.top,
+    this.bottom,
   });
 
   final HudVisibility visibility;
   final ValueListenable<bool> isPlaying;
   final VoidCallback onTogglePlay;
+  final List<Widget> leading;
+  final List<Widget> trailing;
+  final Widget? top;
+  final Widget? bottom;
 
   @override
   Widget build(BuildContext context) {
@@ -127,17 +138,27 @@ class PlayerHud extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
-                    const ColoredBox(color: Colors.black26),
+                    if (top == null) const ColoredBox(color: Colors.black26),
                     Center(
-                      child: IconButton.filled(
-                        key: const Key('player-play-toggle'),
-                        tooltip: playing ? 'Jeda' : 'Putar',
-                        iconSize: 38,
-                        color: Theme.of(context).colorScheme.onPrimary,
-                        onPressed: onTogglePlay,
-                        icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 18,
+                        children: <Widget>[
+                          ...leading,
+                          IconButton.filled(
+                            key: const Key('player-play-toggle'),
+                            tooltip: playing ? 'Jeda' : 'Putar',
+                            iconSize: 38,
+                            color: Theme.of(context).colorScheme.onPrimary,
+                            onPressed: onTogglePlay,
+                            icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+                          ),
+                          ...trailing,
+                        ],
                       ),
                     ),
+                    if (top != null) _bar(Alignment.topCenter, top!),
+                    if (bottom != null) _bar(Alignment.bottomCenter, bottom!),
                   ],
                 ),
               ),
@@ -147,6 +168,35 @@ class PlayerHud extends StatelessWidget {
       },
     );
   }
+
+  Widget _bar(Alignment edge, Widget child) => Align(
+    alignment: edge,
+    // Touching a bar keeps the controls up instead of reaching the video.
+    child: Listener(
+      onPointerDown: (_) => visibility.interaction(),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {},
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: edge,
+              end: -edge,
+              colors: const <Color>[Color(0xB3000000), Color(0x00000000)],
+            ),
+          ),
+          child: SafeArea(
+            top: edge == Alignment.topCenter,
+            bottom: edge == Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: child,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Speed chip that cycles [kSpeedSteps] and reports the chosen speed immediately.

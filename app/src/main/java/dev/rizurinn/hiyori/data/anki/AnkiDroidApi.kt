@@ -79,13 +79,31 @@ class AnkiDroidApi(private val context: Context) {
         return AnkiModel(id, name, fields)
     }
 
-    /** True when the collection already has this word from this sentence. */
-    fun contains(target: Target, record: VocabularyRecord): Boolean {
+    /** The card the collection already has for this word in this sentence. */
+    fun find(target: Target, record: VocabularyRecord): Note? {
         val values = AnkiNoteBuilder.orderedValues(record, target.mapping, target.model.fields)
         val sentence = target.model.fields.indexOf(target.mapping.headerFor(AnkiField.SENTENCE))
         val selection = "mid=${target.model.id} and csum=${AnkiNoteBuilder.checksum(values[0])}"
-        return rows(NOTES_V2_URI, arrayOf("_id", "flds"), selection) { text("flds").split(SEPARATOR) }
-            .any { it[0] == values[0] && (sentence < 0 || it.getOrNull(sentence) == values[sentence]) }
+        return rows(NOTES_V2_URI, arrayOf("_id", "flds"), selection) { Note(long("_id"), text("flds").split(SEPARATOR)) }
+            .firstOrNull { it.fields[0] == values[0] && (sentence < 0 || it.fields.getOrNull(sentence) == values[sentence]) }
+    }
+
+    /** True when the note type has an audio or picture field that [note] left empty. */
+    fun lacksMedia(target: Target, note: Note): Boolean = listOf(AnkiField.AUDIO, AnkiField.IMAGE).any {
+        note.fields.getOrNull(target.model.fields.indexOf(target.mapping.headerFor(it)))?.isBlank() == true
+    }
+
+    /** Fills only the empty fields of [note]; anything edited in Anki stays. */
+    fun complete(target: Target, note: Note, record: VocabularyRecord, media: AnkiNoteBuilder.MinedMedia) {
+        val values = AnkiNoteBuilder.orderedValues(record, target.mapping, target.model.fields, media)
+        val fields = note.fields.mapIndexed { index, old -> old.ifBlank { values.getOrElse(index) { "" } } }
+        val changed = context.contentResolver.update(
+            Uri.withAppendedPath(NOTES_URI, note.id.toString()),
+            ContentValues().apply { put("flds", fields.joinToString(SEPARATOR)) },
+            null,
+            null,
+        )
+        check(changed > 0) { "AnkiDroid tidak memperbarui kartu." }
     }
 
     fun add(target: Target, record: VocabularyRecord, media: AnkiNoteBuilder.MinedMedia? = null) {
@@ -141,6 +159,7 @@ class AnkiDroidApi(private val context: Context) {
         context.contentResolver.insert(uri, values)?.lastPathSegment?.toLongOrNull()
             ?: error("AnkiDroid tidak dapat membuat deck atau tipe catatan.")
 
+    data class Note(val id: Long, val fields: List<String>)
     data class AnkiDeck(val id: Long, val name: String)
     data class AnkiModel(val id: Long, val name: String, val fields: List<String>)
     data class Target(val deck: AnkiDeck, val model: AnkiModel, val mapping: AnkiFieldMapping)

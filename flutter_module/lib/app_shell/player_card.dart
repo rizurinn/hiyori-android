@@ -641,6 +641,21 @@ class _PlayerCardState extends State<PlayerCard> {
             ListTile(leading: const Icon(Icons.search), title:const Text('Cari subtitle online'),onTap:(){
               Navigator.pop(context);widget.state.showSubtitleSearchSheet();
             }),
+            if (widget.state.cueTranslations.isNotEmpty)
+              for (final bilingual in [false, true])
+                ListTile(
+                  key: Key('subtitle-export-${bilingual ? 'dual' : 'id'}'),
+                  leading: const Icon(Icons.save_alt),
+                  title: Text(
+                    bilingual
+                        ? 'Ekspor dwibahasa (.srt)'
+                        : 'Ekspor terjemahan (.srt)',
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    widget.state.exportSubtitle(bilingual: bilingual);
+                  },
+                ),
           ],
         ),
       ),
@@ -710,6 +725,60 @@ class _PlayerCardState extends State<PlayerCard> {
                   onTap: () {
                     Navigator.of(context).pop();
                     widget.state.showSubtitleSearchSheet();
+                  },
+                ),
+                for (final (title, current, options, pick) in [
+                  (
+                    'Bahasa subtitle (lanskap)',
+                    widget.state.subtitleLanguages,
+                    const {'ja': 'Jepang', 'dual': 'Dwibahasa', 'id': 'Terjemahan'},
+                    (String value) =>
+                        widget.state.setSubtitleDisplay(languages: value),
+                  ),
+                  (
+                    'Tempat subtitle',
+                    widget.state.subtitlePlacement,
+                    const {
+                      'bottom': 'Bawah',
+                      'top': 'Atas',
+                      'split': 'Jepang atas, arti bawah',
+                    },
+                    (String value) =>
+                        widget.state.setSubtitleDisplay(placement: value),
+                  ),
+                ]) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    title,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final MapEntry(:key, :value) in options.entries)
+                        ChoiceChip(
+                          key: Key('subtitle-display-$key'),
+                          selected: current == key,
+                          label: Text(value),
+                          onSelected: (_) {
+                            pick(key);
+                            setSheetState(() {});
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+                SwitchListTile(
+                  key: const Key('subtitle-blur'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Buramkan terjemahan'),
+                  subtitle: const Text('Ketuk sebuah baris untuk melihat artinya.'),
+                  value: widget.state.blurTranslation,
+                  onChanged: (value) {
+                    widget.state.setSubtitleDisplay(blur: value);
+                    setSheetState(() {});
                   },
                 ),
                 const SizedBox(height: 16),
@@ -801,7 +870,7 @@ class _PlayerCardState extends State<PlayerCard> {
                   children: [
                     const Expanded(
                       child: Text(
-                        'Posisi dari bawah',
+                        'Jarak dari tepi',
                         style: TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
@@ -848,6 +917,78 @@ class _PlayerCardState extends State<PlayerCard> {
 
   bool get sheetOpen => widget.state.sheetOpen;
 
+  /// Controls on the picture stay light in both app themes. Built once: ThemeData is expensive.
+  static final ThemeData _overVideoTheme = () {
+    final base = HiyoriTheme.dark();
+    final white = WidgetStateProperty.resolveWith<Color>(
+      (states) => states.contains(WidgetState.disabled)
+          ? Colors.white38
+          : Colors.white,
+    );
+    return base.copyWith(
+      iconButtonTheme: IconButtonThemeData(
+        style: base.iconButtonTheme.style?.copyWith(foregroundColor: white),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: base.textButtonTheme.style?.copyWith(foregroundColor: white),
+      ),
+    );
+  }();
+
+  /// Seek buttons sit on the bare picture, so they bring their own backdrop.
+  Widget _onPicture(Widget button) => DecoratedBox(
+    decoration: const BoxDecoration(
+      color: Color(0x73000000),
+      shape: BoxShape.circle,
+    ),
+    child: button,
+  );
+
+  Widget _titleBar() {
+    final title = widget.state.sourceTitle;
+    final episode = episodeIn(title);
+    return Row(
+      children: [
+        IconButton(
+          key: const Key('player-back'),
+          tooltip: 'Kembali',
+          onPressed: _handleFullscreenBack,
+          icon: const Icon(Icons.arrow_back),
+        ),
+        Expanded(
+          child: Text(
+            [
+              subtitleTitle(title),
+              if (episode != null) 'Episode $episode',
+            ].join(' · '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        TextButton.icon(
+          key: const Key('player-resize'),
+          onPressed: controller == null
+              ? null
+              : () async {
+                  await controller?.cycleResizeMode();
+                  await _poll();
+                },
+          icon: const Icon(Icons.fit_screen_outlined, size: 20),
+          label: Text(switch (snapshot.resizeMode) {
+            'ZOOM' => 'Penuh',
+            'FILL' => 'Regang',
+            _ => 'Utuh',
+          }),
+        ),
+      ],
+    );
+  }
+
   /// Bare video surface for PiP.
   /// Returns the shared persistent surface so the native view survives reparenting.
   Widget _videoSurfaceOnly() {
@@ -873,6 +1014,11 @@ class _PlayerCardState extends State<PlayerCard> {
     final activeController = controller;
     unawaited(_loadMediaIfNeeded());
     unawaited(_loadSubtitleIfNeeded());
+
+    final portrait =
+        widget.fullscreen && widget.state.playerOrientation == 'portrait';
+    final landscape =
+        widget.fullscreen && !portrait && !widget.state.pipMode;
 
     final playerSurface = GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -906,7 +1052,7 @@ class _PlayerCardState extends State<PlayerCard> {
               )
             else
               _persistentSurface(uri),
-            if (uri != null && !_controlsLocked && widget.state.playerOrientation != 'portrait')
+            if (uri != null && !_controlsLocked && !widget.fullscreen)
               Positioned.fill(
                 child: PlayerHud(
                   visibility: hud,
@@ -915,89 +1061,29 @@ class _PlayerCardState extends State<PlayerCard> {
                 ),
               ),
             // Portrait shows every line in the transcript below, so the picture stays clear.
-            if (_subtitleRendererExternal &&
-                !(widget.fullscreen && widget.state.playerOrientation == 'portrait'))
-              Positioned(
-                left: 14,
-                right: 14,
-                bottom:
-                    constraints.maxHeight * widget.state.subtitleBottomPadding,
-                child: IgnorePointer(
-                  child: ValueListenableBuilder<int>(
-                    valueListenable: widget.state.positionNotifier,
-                    builder: (context, positionMs, _) {
-                      final cues = widget.state.activeCuesFor(positionMs);
-                      if (cues.isEmpty) return const SizedBox.shrink();
-                      return ConstrainedBox(
-                        constraints: BoxConstraints(maxHeight: constraints.maxHeight * (1 - widget.state.subtitleBottomPadding)),
-                        child: FittedBox(fit: BoxFit.scaleDown, alignment:Alignment.bottomCenter,child:SizedBox(
-                          width: (constraints.maxWidth - 28).clamp(1.0,double.infinity),
-                          child:Column(
-                        key: const Key('subtitle-cue-stack'),
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (final cue in cues)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: Text(
-                                cue.text,
-                                textAlign: TextAlign.center,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 20.0 * widget.state.subtitleScale,
-                                  fontWeight: FontWeight.w700,
-                                  shadows: const [
-                                    Shadow(color: Colors.black, blurRadius: 6),
-                                    Shadow(
-                                      color: Colors.black,
-                                      offset: Offset(1, 1),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                        ],
-                      ))));
-                    },
-                  ),
-                ),
+            if (_subtitleRendererExternal && !portrait)
+              ListenableBuilder(
+                listenable: hud,
+                builder: (context, _) {
+                  final bars = landscape && hud.visible && !_controlsLocked;
+                  return SubtitleOverlay(
+                    state: widget.state,
+                    topInset: bars ? 52 : 0,
+                    bottomInset: bars ? 100 : 0,
+                  );
+                },
               ),
           ],
         ),
       )),
     );
 
-    // HUD-less control stack. The video surface is embedded here only when this
-    // PlayerCard is its sole host (landscape immersion / inline card). In fullscreen
-    // portrait the top viewport already hosts playerSurface; embedding a second
-    // AndroidView here is exactly what produced the ghost frame on rotation.
-    final surfaceInControls = widget.fullscreen &&
-        !widget.state.pipMode &&
-        widget.state.playerOrientation != 'portrait';
-    final playerAndControls = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (surfaceInControls) Expanded(child: playerSurface),
-        if (!widget.fullscreen)
-          AspectRatio(
-            aspectRatio: effectiveVideoAspect(
-              widget.state.videoAspectMode,
-              videoWidth: snapshot.videoWidth,
-              videoHeight: snapshot.videoHeight,
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: playerSurface,
-            ),
-          ),
-        if (!_controlsLocked) ...[
-          const SizedBox(height: 8),
-          ValueListenableBuilder<int>(
+    final seekBar = ValueListenableBuilder<int>(
             valueListenable: widget.state.positionNotifier,
             builder: (context, livePosition, _) {
+              final muted = landscape
+                  ? Colors.white
+                  : _paletteOf(context).textMuted;
               final durationMs = snapshot.durationMs;
               final positionMs = livePosition < 0 ? 0 : livePosition;
               return Row(
@@ -1006,7 +1092,7 @@ class _PlayerCardState extends State<PlayerCard> {
                     formatTime(positionMs),
                     key: const Key('player-position-label'),
                     style: TextStyle(
-                      color: palette.textMuted,
+                      color: muted,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
@@ -1025,18 +1111,15 @@ class _PlayerCardState extends State<PlayerCard> {
                     formatTime(durationMs),
                     key: const Key('player-duration-label'),
                     style: TextStyle(
-                      color: palette.textMuted,
+                      color: muted,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
               );
             },
-          ),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 2,
-            children: [
+          );
+    final transport = <Widget>[
               IconButton(
                 tooltip: 'Mundur ${widget.state.seekIntervalMs ~/ 1000} detik',
                 onPressed: activeController == null
@@ -1093,17 +1176,29 @@ class _PlayerCardState extends State<PlayerCard> {
                           activeController.seekBy(widget.state.seekIntervalMs),
                 icon: const Icon(Icons.forward_10),
               ),
-            ],
-          ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
+    ];
+    final utility = <Widget>[
                 PlayerSpeedButton(
                   speed: liveSpeed,
                   enabled: activeController != null,
                   onChanged: _setSpeed,
                 ),
+                if (landscape)
+                  TextButton(
+                    key: const Key('subtitle-languages'),
+                    onPressed: () => widget.state.setSubtitleDisplay(
+                      languages: switch (widget.state.subtitleLanguages) {
+                        'ja' => 'dual',
+                        'dual' => 'id',
+                        _ => 'ja',
+                      },
+                    ),
+                    child: Text(switch (widget.state.subtitleLanguages) {
+                      'dual' => 'JP + Arti',
+                      'id' => 'Arti',
+                      _ => 'JP',
+                    }),
+                  ),
                 IconButton(
                   tooltip: 'Subtitle tracks',
                   onPressed: _showTrackSheet,
@@ -1180,7 +1275,7 @@ class _PlayerCardState extends State<PlayerCard> {
                           },
                     icon: const Icon(Icons.picture_in_picture_alt),
                   ),
-                IconButton(
+                if (!landscape) IconButton(
                   tooltip: widget.fullscreen
                       ? 'Keluar layar penuh'
                       : 'Layar penuh',
@@ -1191,8 +1286,33 @@ class _PlayerCardState extends State<PlayerCard> {
                         : Icons.fullscreen,
                   ),
                 ),
-              ],
+    ];
+    final playerAndControls = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!widget.fullscreen)
+          AspectRatio(
+            aspectRatio: effectiveVideoAspect(
+              widget.state.videoAspectMode,
+              videoWidth: snapshot.videoWidth,
+              videoHeight: snapshot.videoHeight,
             ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: playerSurface,
+            ),
+          ),
+        if (!_controlsLocked) ...[
+          const SizedBox(height: 8),
+          seekBar,
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 2,
+            children: transport,
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: utility),
           ),
         ],
         if (!widget.fullscreen) ...[
@@ -1248,7 +1368,12 @@ class _PlayerCardState extends State<PlayerCard> {
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          cues.last.text,
+                          (widget.state.subtitleLanguages == 'id'
+                                  ? widget.state.translationForCue(
+                                      widget.state.cues.indexOf(cues.last),
+                                    )
+                                  : null) ??
+                              cues.last.text,
                           textAlign: TextAlign.center,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1364,10 +1489,48 @@ class _PlayerCardState extends State<PlayerCard> {
         child: SizedBox(
           height: screen.height,
           child: ColoredBox(
-            color: palette.canvas,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: _lockOverlay(playerAndControls),
+            color: Colors.black,
+            child: _lockOverlay(
+              Stack(
+                fit: StackFit.expand,
+                children: [
+                  playerSurface,
+                  // Beside the video's gesture detector, whose double tap would delay every button.
+                  if (!_controlsLocked)
+                    Theme(
+                      data: _overVideoTheme,
+                      child: PlayerHud(
+                        visibility: hud,
+                        isPlaying: isPlayingNotifier,
+                        onTogglePlay: togglePlayback,
+                        leading: transport.sublist(0, 2).map(_onPicture).toList(),
+                        trailing: transport.sublist(4).map(_onPicture).toList(),
+                        top: _titleBar(),
+                        bottom: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            seekBar,
+                            LayoutBuilder(
+                              builder: (context, box) => SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    minWidth: box.maxWidth,
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [transport[3], ...utility],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),

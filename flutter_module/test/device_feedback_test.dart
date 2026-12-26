@@ -98,7 +98,7 @@ void main() {
   });
 
   for (final mode in ['portrait', 'landscape']) {
-    testWidgets('$mode player chrome follows the light theme', (t) async {
+    testWidgets('$mode player chrome suits the light theme', (t) async {
       state
         ..mediaUri = 'content://video'
         ..playerOrientation = mode
@@ -120,7 +120,11 @@ void main() {
           )
           .color;
       final canvas = HiyoriPalette.study.canvas;
-      expect(behind(find.byTooltip('Subtitle tracks')), canvas);
+      // Landscape controls float over the picture; portrait ones sit on the app theme.
+      expect(
+        behind(find.byTooltip('Subtitle tracks')),
+        mode == 'portrait' ? canvas : Colors.black,
+      );
       expect(behind(find.byKey(const Key('surface'))), Colors.black);
       if (mode == 'portrait') {
         expect(behind(find.byKey(const Key('portrait-transcript-feed'))), canvas);

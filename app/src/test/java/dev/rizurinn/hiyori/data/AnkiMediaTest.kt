@@ -116,4 +116,19 @@ class AnkiMediaTest {
             values.toList(),
         )
     }
+
+    @Test
+    fun `decoded audio becomes a playable mono wav`() {
+        val stereo = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putShort(100).putShort(300).putShort(-32768).putShort(-32768).array()
+        val file = java.io.File.createTempFile("clip", ".wav").apply { writeBytes(dev.rizurinn.hiyori.data.anki.AnkiMediaExtractor.monoWav(stereo, 2, 48_000)) }
+        javax.sound.sampled.AudioSystem.getAudioInputStream(file).use { audio ->
+            assertEquals(1, audio.format.channels)
+            assertEquals(48_000f, audio.format.sampleRate)
+            assertEquals(2L, audio.frameLength)
+            val samples = java.nio.ByteBuffer.wrap(audio.readBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            assertEquals(listOf<Short>(200, -32768), listOf(samples.get(), samples.get()))
+        }
+        file.delete()
+    }
 }

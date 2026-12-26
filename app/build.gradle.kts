@@ -10,8 +10,8 @@ android {
         applicationId = "dev.rizurinn.hiyori"
         minSdk = 31
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.7.0-alpha07"
+        versionCode = 14
+        versionName = "0.7.0-alpha08"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }

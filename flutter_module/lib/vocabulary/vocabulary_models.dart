@@ -268,7 +268,9 @@ class AnkiExportResult {
   const AnkiExportResult({
     required this.status,
     this.exported = 0,
+    this.completed = 0,
     this.skipped = 0,
+    this.bare = 0,
     this.total = 0,
     this.deck = '',
     this.error = '',
@@ -277,8 +279,14 @@ class AnkiExportResult {
   final String status;
   final int exported;
 
+  /// Cards the collection already had, which now received their audio and picture.
+  final int completed;
+
   /// Cards the collection already had.
   final int skipped;
+
+  /// New cards without audio and picture because the video was not found.
+  final int bare;
   final int total;
   final String deck;
   final String error;
@@ -286,7 +294,9 @@ class AnkiExportResult {
   factory AnkiExportResult.fromMap(Map<Object?, Object?> map) => AnkiExportResult(
     status: map['status']?.toString() ?? 'unknown',
     exported: (map['exported'] as num?)?.toInt() ?? 0,
+    completed: (map['completed'] as num?)?.toInt() ?? 0,
     skipped: (map['skipped'] as num?)?.toInt() ?? 0,
+    bare: (map['bare'] as num?)?.toInt() ?? 0,
     total: (map['total'] as num?)?.toInt() ?? 0,
     deck: map['deckName']?.toString() ?? '',
     error: map['error']?.toString() ?? '',
@@ -294,8 +304,11 @@ class AnkiExportResult {
 
   String get message => switch (AnkiStatus.fromName(status)) {
     AnkiStatus.ready => [
-      if (exported > 0 || skipped == 0) '$exported kartu masuk ke deck $deck',
+      if (exported > 0 || completed + skipped == 0)
+        '$exported kartu masuk ke deck $deck',
+      if (completed > 0) '$completed kartu dilengkapi audio dan gambar',
       if (skipped > 0) '$skipped kartu sudah ada di Anki',
+      if (bare > 0) '$bare tanpa audio dan gambar (video tidak terbaca)',
     ].join(', '),
     AnkiStatus.notInstalled =>
       'AnkiDroid belum terpasang. $total kata dibagikan sebagai CSV.',

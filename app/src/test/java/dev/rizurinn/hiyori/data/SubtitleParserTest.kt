@@ -168,4 +168,22 @@ class SubtitleParserTest {
     fun returnsEmptyListForBlankInput() {
         assertTrue(SubtitleParser.parseSrt("   \n\r\n").isEmpty())
     }
+
+    @Test
+    fun `caption rows with the same times become one sentence unless the speaker changes`() {
+        fun row(start: String, end: String, text: String) = "Dialogue: 0,$start,$end,Default,,0,0,0,,$text"
+        val ass = listOf(
+            "[Events]",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+            row("0:14:20.10", "0:14:24.00", "あんなふうに本気を"),
+            row("0:14:20.10", "0:14:24.00", "ささげている人たちなんだ。"),
+            row("0:14:30.00", "0:14:32.00", "さ ﾒｼ行くか｡"),
+            row("0:14:30.00", "0:14:32.00", "《絵に描いたような家族団らん！"),
+            row("0:14:32.00", "0:14:34.00", "うん"),
+        ).joinToString("\n")
+        assertEquals(
+            listOf("あんなふうに本気を ささげている人たちなんだ。", "さ ﾒｼ行くか｡", "《絵に描いたような家族団らん！", "うん"),
+            SubtitleParser.parse(ass, "a.ass").map { it.text },
+        )
+    }
 }

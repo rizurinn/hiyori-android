@@ -2,13 +2,17 @@ package dev.rizurinn.hiyori.data.anki
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.AudioFormat
+import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
+import android.util.Log
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * Extracts Anki media snippets from the active video:
@@ -26,8 +30,77 @@ class AnkiMediaExtractor(private val context: Context) {
     /** Files older than this are deleted on every extraction pass. */
     private val maxAgeMs: Long = 7L * 24 * 60 * 60 * 1000
 
-    /** Trimmed audio for [startMs]–[endMs], or null when the video has no audio track. */
-    fun clipAudio(videoUri: Uri, startMs: Long, endMs: Long): File? {
+    /**
+     * Trimmed audio for [startMs]–[endMs], or null when the video has no readable audio.
+     * AAC is copied as it is. Opus, FLAC, AC-3 and others do not fit an `.m4a`, so they are decoded.
+     */
+    fun clipAudio(videoUri: Uri, startMs: Long, endMs: Long): File? =
+        remuxAudio(videoUri, startMs, endMs) ?: decodeAudio(videoUri, startMs, endMs)
+
+    private fun decodeAudio(videoUri: Uri, startMs: Long, endMs: Long): File? {
+        val range = clampedRange(startMs, endMs, durationMs(videoUri), paddingMs = DEFAULT_PADDING_MS)
+        if (range.isEmpty()) return null
+        val target = File(mediaDir(), "hiyori_${System.currentTimeMillis()}_${startMs}.wav")
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        return try {
+            extractor.setDataSource(context, videoUri, null)
+            val track = (0 until extractor.trackCount).first {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            }
+            extractor.selectTrack(track)
+            extractor.seekTo(range.first * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val format = extractor.getTrackFormat(track)
+            val decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+            codec = decoder
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+            val pcm = java.io.ByteArrayOutputStream()
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            var idle = 0
+            while (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM == 0 && idle < 200) {
+                if (!inputDone) {
+                    val input = decoder.dequeueInputBuffer(10_000)
+                    if (input >= 0) {
+                        val size = extractor.readSampleData(decoder.getInputBuffer(input)!!, 0)
+                        inputDone = size < 0 || extractor.sampleTime > range.last * 1000L
+                        if (inputDone) {
+                            decoder.queueInputBuffer(input, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        } else {
+                            decoder.queueInputBuffer(input, 0, size, extractor.sampleTime, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+                val output = decoder.dequeueOutputBuffer(info, 10_000)
+                if (output < 0) { idle++; continue }
+                idle = 0
+                if (info.presentationTimeUs >= range.first * 1000L) {
+                    val bytes = ByteArray(info.size)
+                    decoder.getOutputBuffer(output)!!.apply { position(info.offset) }.get(bytes)
+                    pcm.write(bytes)
+                }
+                decoder.releaseOutputBuffer(output, false)
+            }
+            val out = decoder.outputFormat
+            val encoding = if (out.containsKey(MediaFormat.KEY_PCM_ENCODING)) out.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
+            if (pcm.size() == 0 || encoding != AudioFormat.ENCODING_PCM_16BIT) return null
+            target.writeBytes(
+                monoWav(pcm.toByteArray(), out.getInteger(MediaFormat.KEY_CHANNEL_COUNT), out.getInteger(MediaFormat.KEY_SAMPLE_RATE)),
+            )
+            target
+        } catch (error: Exception) {
+            Log.w("Hiyori", "Audio clip failed", error)
+            target.delete()
+            null
+        } finally {
+            runCatching { codec?.release() }
+            extractor.release()
+        }
+    }
+
+    private fun remuxAudio(videoUri: Uri, startMs: Long, endMs: Long): File? {
         val range = clampedRange(startMs, endMs, durationMs(videoUri), paddingMs = DEFAULT_PADDING_MS)
         if (range.isEmpty()) return null
         val target = File(mediaDir(), "hiyori_${System.currentTimeMillis()}_${startMs}.m4a")
@@ -42,6 +115,7 @@ class AnkiMediaExtractor(private val context: Context) {
             } ?: return null
             extractor.selectTrack(trackIndex)
             val format = extractor.getTrackFormat(trackIndex)
+            if (format.getString(MediaFormat.KEY_MIME) != MediaFormat.MIMETYPE_AUDIO_AAC) return null
             muxer = MediaMuxer(target.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val outTrack = muxer.addTrack(format)
             muxer.start()
@@ -147,6 +221,22 @@ class AnkiMediaExtractor(private val context: Context) {
     }
 
     companion object {
+        /** 16-bit interleaved [pcm] mixed down to one channel, with a WAV header. */
+        fun monoWav(pcm: ByteArray, channels: Int, sampleRate: Int): ByteArray {
+            val input = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            val frames = input.remaining() / channels
+            val wav = ByteBuffer.allocate(44 + frames * 2).order(ByteOrder.LITTLE_ENDIAN)
+            wav.put("RIFF".toByteArray()).putInt(36 + frames * 2).put("WAVEfmt ".toByteArray())
+                .putInt(16).putShort(1).putShort(1).putInt(sampleRate).putInt(sampleRate * 2)
+                .putShort(2).putShort(16).put("data".toByteArray()).putInt(frames * 2)
+            repeat(frames) {
+                var sum = 0
+                repeat(channels) { sum += input.get() }
+                wav.putShort((sum / channels).toShort())
+            }
+            return wav.array()
+        }
+
         const val DIR = "anki_media"
         const val DEFAULT_PADDING_MS = 250L
 

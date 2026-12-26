@@ -29,6 +29,7 @@
 | **alpha05** | Real file names for picked videos; emulator QA in the box | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 | **alpha06** | Resizable word sheet, working dictionaries, whole-subtitle translation | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 | **alpha07** | AnkiDroid export rewritten against the real provider | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
+| **alpha08** | Card media, whole captions, floating landscape controls, bilingual subtitles | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 
 ## Phase 1: Audit, Asset Slimming & Docs Reset
 - [x] Rewrite `CLAUDE.md` for the v2.0 video-player-first / hybrid online-offline architecture (done in `0b8e2d8`).
@@ -131,6 +132,18 @@ Driven by real-device QA on the Galaxy A05s (Android 15): portrait-first study l
 # v2.0 Execution Log
 
 > One entry per verified task. Quote the exact command and its result, or label the result `Not verified:`.
+
+### [2026-12-26] — 0.7.0-alpha08 · Card media, whole captions, landscape
+
+- User confirmed alpha07 on the phone: cards reach AnkiDroid, but without audio and picture.
+- [x] Cards sent from the Cards page never asked for media. They now find the video through its Library title, and cards already in Anki get only their empty fields filled. Audio other than AAC is decoded to a mono WAV. Clip and picture follow the subtitle offset.
+- [x] Broadcast ASS files split one caption into two events with equal times. They are joined unless the second opens with a speaker or thought mark. AT-X episode checked against its own SRT: 483 rows became 339, the SRT has 336.
+- [x] Landscape: the picture fills the screen; back, clean title and episode, fit mode, one play button and an even utility row float over it and fade after 3 seconds. Subtitles move out of the way.
+- [x] Subtitle languages (Japanese, both, translation), place (bottom, top, split) and blur until tapped.
+- [x] Translations are stored per subtitle file and row, so equal words in different scenes stay separate, and export as `.srt`. Existing subtitles are translated once more because of the joined rows.
+- Checked on the emulator: two bare cards completed in place, mining from an Opus MKV, all display modes, `.srt` export. The media provider there crashes on MKV thumbnails and takes the app down with it; that is the emulator.
+- Gate (`/workspace/hiyori-qa18/`): analyze clean, Flutter 235 passed, JVM 180 passed / 7 skipped / 0 failed, lint 0 errors / 49 warnings, wiring 4 passed. Release versionCode 14, 78532378 bytes, SHA-256 `71e42309e89ada7e7c3f142e9632ac312b8e90c6a3ccec99af1f2f7e7360067c`.
+- Deferred: separate size and background per language.
 
 ### [2026-12-26] — 0.7.0-alpha07 · AnkiDroid that works
 

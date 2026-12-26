@@ -1,6 +1,7 @@
 package dev.rizurinn.hiyori.data
 
 import java.util.Locale
+import kotlin.math.abs
 
 data class SubtitleCue(
     val index: Int,
@@ -67,7 +68,7 @@ object SubtitleParser {
                 "ASS/SSA" -> parseAss(input, preferredLanguage)
                 "VTT" -> parseVtt(input)
                 else -> parseSrt(input)
-            }
+            }.joinSplitLines()
         }.getOrElse { error ->
             // Malformed files still parse to an empty transcript; an internal failure (a broken
             // pattern or a wildly malformed file) is reported instead of taking down the process.
@@ -77,6 +78,24 @@ object SubtitleParser {
             )
         }
     }
+
+    /**
+     * Broadcast ASS files store the two rows of one caption as two events with the same times, which
+     * cuts sentences in half for translation and mining. A second row that opens with a speaker or
+     * thought mark belongs to someone else and stays separate.
+     */
+    private fun List<SubtitleCue>.joinSplitLines(): List<SubtitleCue> =
+        fold(ArrayList<SubtitleCue>(size)) { joined, cue ->
+            val last = joined.lastOrNull()
+            if (last != null && abs(cue.startMs - last.startMs) <= SAME_TIME_MS &&
+                abs(cue.endMs - last.endMs) <= SAME_TIME_MS && cue.text.first() !in NEW_SPEAKER_MARKS
+            ) {
+                joined[joined.lastIndex] = last.copy(text = "${last.text} ${cue.text}")
+            } else {
+                joined += cue
+            }
+            joined
+        }
 
     fun parseSrt(input: String): List<SubtitleCue> = normalise(input)
         .trim()
@@ -269,6 +288,9 @@ object SubtitleParser {
         val effect: String,
         val text: String,
     )
+
+    private const val SAME_TIME_MS = 60L
+    private const val NEW_SPEAKER_MARKS = "（(《［[【〈<♪♬-‐–—・➡"
 
     private val DEFAULT_ASS_FIELDS = listOf(
         "layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text",
