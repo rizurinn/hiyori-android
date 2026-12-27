@@ -2,7 +2,7 @@
 
 Hiyori is a fast, lightweight, video-player-first Android app for Japanese immersion and Anki sentence mining. It plays local videos with interactive Japanese subtitles, lets you look up words with furigana and pitch accent, attaches online subtitle files, explains lines with an optional AI provider, and exports mined cards (text, audio clip, video frame) to AnkiDroid.
 
-**Download:** signed APKs are on the [Releases page](https://github.com/rizurinn/hiyori-android/releases). These are alpha builds. Versions before alpha10 and the `v2.0.0-debug` build use another signing key and must be uninstalled first; save **Cards › Cadangan JSON** there before you do.
+**Download:** signed APKs are on the [Releases page](https://github.com/rizurinn/hiyori-android/releases). Version 0.7.0 installs over 0.7.0-alpha10 and later. Older versions use another signing key and must be uninstalled first; save **Cards › Cadangan JSON** there before you do.
 
 The app uses a **hybrid online/offline** architecture on **Android 12 through Android 16 (API 31–36)**: the base APK stays lean, and dictionaries, subtitles and AI are fetched on demand (with caching for offline reuse).
 
@@ -96,7 +96,7 @@ Android configuration:
 - Application ID: `dev.rizurinn.hiyori`
 - Minimum Android: API 31 (Android 12)
 - Target / Compile SDK: API 36 (Android 16)
-- Version: `0.7.0-alpha12` (`versionCode 18`)
+- Version: `0.7.0` (`versionCode 19`)
 
 Create `local.properties`:
 
@@ -161,7 +161,7 @@ flutter_module/test/                (widget + unit tests)
 
 - Embedded MKV/MP4 text tracks can be selected and played by Media3, but they are shown through Media3's track selection only; interactive lookup requires an external `.srt`/`.ass`/`.vtt` file.
 - Complex ASS/SSA typesetting, karaoke, effects and font attachments are not rendered with libass fidelity.
-- alpha10 to alpha12 were checked on an Android 15 emulator with AnkiDroid 2.25.3, not yet on a phone. Smoothness and very large libraries still need a real device.
+- Every feature was checked on an Android 15 emulator with AnkiDroid 2.25.3. Smoothness on a phone and libraries with hundreds of videos were not measured.
 - The subtitle offset is one value for all videos.
 - Dictionaries with structured glosses, among them most monolingual Yomichan ones, import without meanings.
 - The release APK is universal (three ABIs), which makes it about 79 MB.

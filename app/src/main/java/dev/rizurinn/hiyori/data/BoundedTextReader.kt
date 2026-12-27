@@ -62,7 +62,7 @@ object BoundedTextReader {
                     if (read == 0) continue
                     builder.append(buffer.array(), 0, read)
                     require(builder.length <= maxChars) {
-                        "$label terlalu besar untuk versi alpha."
+                        "$label terlalu besar untuk dibuka."
                     }
                 }
             }

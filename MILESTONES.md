@@ -32,6 +32,7 @@
 | **alpha10** | Weekly study note, zip backup, review progress from AnkiDroid, media scan | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built with a new key |
 | **alpha11** | Library fed by the scan only, study charts | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 | **alpha12** | Live subtitle sync, rounder look, tabs keep their place | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
+| **0.7.0** | First stable release, checks-only CI | `EMULATOR QA PASSED` | Gate passed 2026-12-27, signed release built |
 
 ## Phase 1: Audit, Asset Slimming & Docs Reset
 - [x] Rewrite `CLAUDE.md` for the v2.0 video-player-first / hybrid online-offline architecture (done in `0b8e2d8`).
@@ -134,6 +135,13 @@ Driven by real-device QA on the Galaxy A05s (Android 15): portrait-first study l
 # v2.0 Execution Log
 
 > One entry per verified task. Quote the exact command and its result, or label the result `Not verified:`.
+
+### [2026-12-27] — 0.7.0 · First stable release
+
+- User reports no problems and asks for a stable version. Same features as alpha12; only the "file too large" message lost its mention of the alpha.
+- [x] CI only checks: analyze, Flutter tests, AAR, Gradle build, JVM tests, lint, wiring. It has read access and publishes nothing. The `v2.0.0-debug` release is deleted.
+- Gate: `flutter analyze` — `No issues found!`; `flutter test` — `+249: All tests passed!`; `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` on JDK 21 — `BUILD SUCCESSFUL`, JVM 195 passed / 7 skipped / 0 failed, lint 0 errors / 68 warnings; wiring 4 passed. Signed release versionCode 19, 79007686 bytes, SHA-256 `61bce30ae75c3a291b3a01747732ed3321a8ad409e27a84f2c0fc17597d85759`, same certificate as alpha12. On a fresh emulator: update over alpha12 with its data, scan, playback, study note, no crash.
+- [ ] Not verified: smoothness on a phone, libraries with hundreds of videos, Android 12 and 13 permission dialogs. The repository still has no licence.
 
 ### [2026-12-26] — 0.7.0-alpha12 · Subtitle sync, look, tabs
 

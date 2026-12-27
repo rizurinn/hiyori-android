@@ -1,6 +1,6 @@
 # Hiyori (日和): rencana produk
 
-Keadaan pada `0.7.0-alpha12`. Riwayat tiap versi ada di [MILESTONES.md](../MILESTONES.md), rincian fitur di [README.md](../README.md).
+Keadaan pada `0.7.0`. Riwayat tiap versi ada di [MILESTONES.md](../MILESTONES.md), rincian fitur di [README.md](../README.md).
 
 ## Untuk siapa dan untuk apa
 
@@ -36,7 +36,7 @@ Mode Mandarin masih ada, tetapi pengembangan difokuskan ke bahasa Jepang.
 
 ## Belum ada
 
-- Uji menyeluruh di HP fisik untuk alpha10 sampai alpha12, terutama pustaka berisi ratusan video.
+- Uji terukur di HP fisik: kelancaran 60 fps dan pustaka berisi ratusan video.
 - Offset tersimpan per video. Sekarang satu nilai berlaku untuk semua.
 - Ukuran dan latar terpisah untuk tiap bahasa subtitle (ditunda).
 - Arti dari kamus Yomichan dengan isi terstruktur (*structured content*).
@@ -53,4 +53,4 @@ Streaming dari layanan ber-DRM, sinkronisasi cloud, komunitas, serta versi iOS, 
 
 Hiyori ditulis sendiri. jidoujisho (GPL-3.0) dan Miteiru (CC BY-NC-SA 4.0) menjadi rujukan alur dan tampilan, bukan sumber kode. JMdict berlisensi EDRDG, dan IPADIC dibawa oleh Kuromoji beserta berkas `NOTICE`-nya.
 
-Repositori belum punya lisensi sendiri. Memilih lisensi dan menyusun daftar atribusi pihak ketiga perlu selesai sebelum rilis stabil.
+Repositori belum punya lisensi sendiri. Memilih lisensi dan menyusun daftar atribusi pihak ketiga masih harus dikerjakan.

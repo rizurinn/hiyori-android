@@ -1,6 +1,6 @@
 # Hiyori architecture
 
-State at `0.7.0-alpha12`.
+State at `0.7.0`.
 
 ## Split
 
