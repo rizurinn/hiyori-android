@@ -29,7 +29,8 @@ Use Flutter 3.50.3, JDK 21 and SDK platform 36. The AAR comes before Gradle beca
 - Raise `versionCode` for every build that leaves this machine. Keep the version equal in `app/build.gradle.kts`, `flutter_module/pubspec.yaml`, `README.md` and `docs/SUBTITLE_PROVIDER_PLAN.md`.
 - Release APKs are signed with the certificate SHA-256 `29f569c97c7d70b5c3385f60c49f48b5f9da8708a1740b51baa680a655d947e2`. Check it with `apksigner verify --print-certs` before handing one over; any other certificate forces users to uninstall and lose their data. The keystore is not in the repository.
 - Ask before every push. A push to `main` or a pull request runs `.github/workflows/check.yml`: the checks above, nothing is published.
-- Releases are made by hand on GitHub, tagged `v<versionName>`, with the signed APK and its `.sha256`. Alpha versions are marked as pre-release.
+- Build releases with `-Ptree-shake-icons=true -Psplit-debug-info=<folder outside the repository> :app:assembleRelease`. That gives one APK per processor and a universal one. Keep the symbols and `mapping.txt` of every release; crash reports cannot be read without them. R8 shrinks the code, so try a release build itself, not only the debug one: readings, dictionary, Anki, backup.
+- Releases are made by hand on GitHub, tagged `v<versionName>`, with the signed APKs and their `.sha256`. Alpha versions are marked as pre-release.
 
 ## Platform
 

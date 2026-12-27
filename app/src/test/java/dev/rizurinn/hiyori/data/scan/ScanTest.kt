@@ -76,13 +76,26 @@ class ScanTest {
         val opened = video("01.mkv", size = 10)
         val lost = video("02.mkv", size = 20)
         val twice = listOf(video("03.mkv", folder = "a", size = 30), video("03.mkv", folder = "b", size = 31))
-        val history = listOf("01.mkv", "02.mkv", "03.mkv").map { MediaSource("content://old/$it", it) }
+        val history = listOf("01.mkv", "02.mkv", "03.mkv").map { MediaSource("content://old/$it", it, durationMs = 1_400_500) }
         val result = ScanLibrary.reconcile(listOf(opened, lost) + twice, history) {
             if (it.endsWith("01.mkv")) 10L else null
         }
         assertEquals("content://old/01.mkv", result.videos.first().uri)
         assertEquals(mapOf("content://old/02.mkv" to lost), result.relinks)
         assertEquals(4, result.videos.size)
+    }
+
+    @Test
+    fun `a deleted episode does not pass its progress to another series`() {
+        val other = video("01.mkv", folder = "primary:Anime/B", duration = 1_500_000)
+        val deleted = MediaSource("content://A/01", "01.mkv", "A.srt", durationMs = 1_420_000)
+        fun relinks(vararg history: MediaSource) = ScanLibrary.reconcile(listOf(other), history.toList()) { null }.relinks
+        assertEquals(emptyMap<String, ScannedVideo>(), relinks(deleted))
+        assertEquals("length unknown", emptyMap<String, ScannedVideo>(), relinks(deleted.copy(durationMs = 0)))
+        val same = deleted.copy(durationMs = 1_500_900)
+        assertEquals(setOf(same.uri), relinks(same).keys)
+        val opened = MediaSource(other.uri, "01.mkv", "B.srt", durationMs = 1_500_000)
+        assertEquals("already opened itself", emptyMap<String, ScannedVideo>(), relinks(same, opened))
     }
 
     @Test

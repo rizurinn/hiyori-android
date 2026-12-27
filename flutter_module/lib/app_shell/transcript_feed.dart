@@ -350,7 +350,7 @@ class _PortraitTranscriptFeedState extends State<PortraitTranscriptFeed> {
                 child: Text(
                   state.translating
                       ? 'Menerjemahkan ${state.cueTranslations.length}/${state.cues.length}'
-                      : 'Transcript · ${state.cues.length} baris',
+                      : 'Transkrip · ${state.cues.length} baris',
                   key: const Key('transcript-status'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -871,7 +871,7 @@ class _CueToolsState extends State<CueTools> {
       }
     }
     return SectionCard(
-      title: 'Transcript · ${state.cues.length} cues',
+      title: 'Transkrip · ${state.cues.length} baris',
       child: Column(
         children: [
           TextField(

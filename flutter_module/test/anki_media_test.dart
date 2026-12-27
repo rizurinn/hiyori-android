@@ -66,7 +66,9 @@ Future<void> _openSettings(WidgetTester tester) async {
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(const HiyoriApp());
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Settings'));
+  await tester.tap(find.widgetWithText(NavigationDestination, 'Pengaturan'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('settings-group-AnkiDroid')));
   await tester.pumpAndSettle();
 }
 

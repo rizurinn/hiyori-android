@@ -1,6 +1,6 @@
 # Hiyori architecture
 
-State at `0.7.0`.
+State at `0.8.0`.
 
 ## Split
 
@@ -24,7 +24,7 @@ Library, Cards and Settings stay alive behind each other after the first visit, 
 | Methods | Purpose |
 |---|---|
 | `bootstrap` | Everything the first screen needs |
-| `refreshSources`, `openSource`, `relinkSource`, `removeSource`, `savePlaybackPosition` | Library entries |
+| `refreshSources`, `thumbnail`, `openSource`, `relinkSource`, `removeSource`, `savePlaybackPosition` | Library entries |
 | `scanSettings`, `saveScanSettings`, `pickScanFolder`, `scanMedia`, `requestVideoAccess`, `openAllFilesAccess` | Media scan and its optional permissions |
 | `pickSubtitle`, `parseSubtitle`, `exportSubtitle` | Subtitle files |
 | `searchSubtitles`, `subtitleFiles`, `downloadSubtitle`, `selectSubtitleFile`, `openSubtitleSearch`, `getSubtitleSourceSettings`, `saveSubtitleSourceSettings` | Online subtitles |
@@ -38,7 +38,7 @@ Library, Cards and Settings stay alive behind each other after the first visit, 
 
 Android calls back with `dictionaryProgress` and `externalVideo` (a video opened from another app). Only one system picker can be open at a time.
 
-Work runs on three executors: one thread for dictionary and cards, one for single AI requests, four for catalogues, batches and scans. Library entries are written on the UI thread.
+Work runs on four executors: one thread for dictionary and cards, one for single AI requests, four for catalogues, batches and scans, and one of low priority for video stills. Library entries are written on the UI thread.
 
 ### `dev.rizurinn.hiyori/system`
 
@@ -48,12 +48,16 @@ Work runs on three executors: one thread for dictionary and cards, one for singl
 
 Commands for one player view (`setMedia`, `play`, `pause`, `seekTo`, `setPlaybackSpeed`, `setVolume`, `setResizeMode`, track selection, `getState`). The view reports `playbackStateChanged`, `playbackProgress`, `videoSizeChanged` and `playerError`. `isPlaying` stays true while a seek buffers.
 
+## Look
+
+Colours, type and shapes live in `lib/theme/`. Day is warm paper, night is dark green-black, leaf green is the accent, and sun yellow marks only the next thing to press. `teru.dart` draws Teru, the mascot, and the sky of the home page from shapes, so neither needs an image. Teru is a *teru teru bōzu*, a traditional cloth doll hung up for good weather, and is Hiyori's own drawing; the launcher icon uses the same shapes. Nothing animates while the page rests.
+
 ## Media scan
 
 `MediaScanner` walks the chosen SAF folders and, if switched on, the MediaStore. `ScanModels.kt` holds the rules without Android classes: filters, duplicates, path forms, what counts as a video. `SubtitleMatcher` pairs files by name.
 
 - Results are stored whole; filters apply when the list is read, so a changed filter shows at once.
-- The same name and size is one video. A readable library entry keeps its address; an unreadable one moves to the scanned file of the same name.
+- The same name and size is one video. A readable library entry keeps its address; an unreadable one moves to the scanned file of the same name and length.
 - Subtitles beside a gallery video need all-files access. Inside chosen folders they never do.
 - Every start scans again in the background.
 
@@ -74,13 +78,13 @@ Commands for one player view (`setMedia`, `play`, `pause`, `seekTo`, `setPlaybac
 | `noBackupFilesDir/ai_cache.sqlite` | AI answers |
 | `noBackupFilesDir/dictionary/` | Installed dictionaries (FTS4) |
 | `filesDir/scanned_videos.json` | Last scan |
-| `cacheDir` | Anki media, subtitle archives, shared backups |
+| `cacheDir` | Video stills, Anki media, subtitle archives, shared backups |
 
 `allowBackup` is on and the backup rules exclude nothing, so Android's cloud backup and device transfer carry the preferences (API keys included) and `filesDir`. Cards, activity, AI answers and dictionaries sit in `noBackupFilesDir` and travel only in the `.zip` from Settings.
 
 ### Backup archive
 
-`manifest.json` comes first, then `cards.json`, `activity.json`, `ai_cache.jsonl`, `subtitles/`, and `settings.json` last. The whole archive is read once before anything is written. Restoring adds what is missing: existing cards, answers, positions and platforms win.
+`manifest.json` comes first, then `cards.json`, `activity.json`, `ai_cache.jsonl`, `subtitles/`, and `settings.json` last. The whole archive is read once before anything is written. Restoring adds what is missing: existing cards, answers, positions, platforms and scan folders win.
 
 ## Learning state
 
@@ -95,4 +99,4 @@ A word is new, learning or known. `syncAnki` asks AnkiDroid with Anki's own sear
 
 ## Tests
 
-JVM tests cover parsers, scan rules, matching, backup rules, clients against a local server, and Anki note building. Flutter tests cover screens and state against a stand-in channel. `tools/test_android_wiring.py` checks compiled bridge code that neither can reach. SQLite, SAF, Media3 and AnkiDroid are checked by hand on an emulator; there are no instrumentation tests yet.
+JVM tests cover parsers, scan rules, matching, backup rules, clients against a local server, and Anki note building. Flutter tests cover screens and state against a stand-in channel. `tools/test_android_wiring.py` checks compiled bridge code that neither can reach. `StoresTest` (in `androidTest`) runs cards, reviews and a whole backup against real SQLite in its own folders. SAF, Media3 and AnkiDroid are checked by hand on an emulator.

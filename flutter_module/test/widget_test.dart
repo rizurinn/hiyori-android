@@ -89,10 +89,11 @@ void main() {
     await tester.pumpWidget(const HiyoriApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('HIYORI'), findsOneWidget);
-    expect(find.text('Library'), findsWidgets);
-    expect(find.text('Cards'), findsOneWidget);
-    expect(find.text('Settings'), findsOneWidget);
+    expect(find.textContaining('Selamat'), findsOneWidget);
+    expect(find.byType(Teru), findsWidgets);
+    expect(find.text('Beranda'), findsWidgets);
+    expect(find.text('Kartu'), findsOneWidget);
+    expect(find.text('Pengaturan'), findsOneWidget);
     expect(find.text('Pilih folder'), findsOneWidget);
   });
 
@@ -101,6 +102,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(NavigationDestination).at(2));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings-group-Tampilan')));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('中文 · Mandarin'),
@@ -144,7 +147,12 @@ void main() {
 
     await tester.pumpWidget(const HiyoriApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Pengaturan'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const Key('settings-group-Pemutar dan subtitle')),
+    );
     await tester.pumpAndSettle();
 
     // Settings is a lazy ListView, so the style card (below the fold) only
@@ -185,12 +193,14 @@ void main() {
     await tester.pumpWidget(const HiyoriApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Cards'));
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Kartu'));
     await tester.pumpAndSettle();
 
+    await tester.tap(find.byKey(const Key('cards-menu')));
+    await tester.pumpAndSettle();
     expect(find.text('Impor cadangan'), findsOneWidget);
     expect(find.text('Cadangan JSON'), findsOneWidget);
-    expect(find.text('CSV'), findsOneWidget);
+    expect(find.text('Bagikan CSV'), findsOneWidget);
   });
 
   // ---- Phase 6: multi-platform AI settings and player PiP/orientation ----

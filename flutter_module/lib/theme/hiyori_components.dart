@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'hiyori_tokens.dart';
+import 'teru.dart';
 
 /// Base UI primitives for Hiyori.
 ///
@@ -16,10 +17,8 @@ enum HiyoriCardVariant { paper, sunken, shell }
 
 /// A section panel with an optional header rail.
 ///
-/// The light variant reproduces miteiru's stacked-paper look: white card,
-/// `blue-200` hairline, and a 2 px hard offset shadow with no blur. When
-/// [onTap] is set, the card also has hover, focus and pressed states and
-/// collapses its shadow while pressed.
+/// Flat, with a hairline border. When [onTap] is set, the card also has hover, focus and pressed
+/// states.
 class HiyoriSectionCard extends StatefulWidget {
   const HiyoriSectionCard({
     super.key,
@@ -195,17 +194,12 @@ class _Header extends StatelessWidget {
     final HiyoriPalette palette = tokens.palette;
     final TextTheme text = tokens.text;
 
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: dense ? HiyoriSpace.sm : HiyoriSpace.md,
-        vertical: dense ? HiyoriSpace.xs : HiyoriSpace.sm,
-      ),
-      decoration: BoxDecoration(
-        color: palette.surfaceHeader,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(HiyoriRadius.card - 1),
-        ),
-        border: Border(bottom: BorderSide(color: palette.borderSubtle)),
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        dense ? HiyoriSpace.sm : HiyoriSpace.md,
+        dense ? HiyoriSpace.xs : HiyoriSpace.md,
+        dense ? HiyoriSpace.sm : HiyoriSpace.md,
+        0,
       ),
       child: Row(
         children: <Widget>[
@@ -525,7 +519,7 @@ class HiyoriEmptyState extends StatelessWidget {
     super.key,
     required this.title,
     required this.message,
-    this.icon = Icons.inbox_rounded,
+    this.picture = true,
     this.action,
     this.actionLabel = 'Muat ulang',
     this.onAction,
@@ -533,7 +527,8 @@ class HiyoriEmptyState extends StatelessWidget {
 
   final String title;
   final String message;
-  final IconData icon;
+  /// Off where Teru is on screen already.
+  final bool picture;
   final Widget? action;
   final String actionLabel;
   final VoidCallback? onAction;
@@ -549,17 +544,10 @@ class HiyoriEmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                color: palette.surfaceSunken,
-                borderRadius: HiyoriRadius.cardAll,
-                border: Border.all(color: palette.border),
-              ),
-              child: Icon(icon, size: 26, color: palette.textMuted),
-            ),
-            const SizedBox(height: HiyoriSpace.md),
+            if (picture) ...const <Widget>[
+              Teru(size: 84),
+              SizedBox(height: HiyoriSpace.md),
+            ],
             Text(
               title,
               textAlign: TextAlign.center,

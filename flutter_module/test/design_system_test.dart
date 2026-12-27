@@ -183,13 +183,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      const Map<HiyoriStatus, Color> expected = <HiyoriStatus, Color>{
-        HiyoriStatus.live: Color(0xFF1F6B3F),
-        HiyoriStatus.ready: Color(0xFF1F5C4A),
-        HiyoriStatus.pending: Color(0xFF7A4A12),
-        HiyoriStatus.offline: Color(0xFF45423C),
-        HiyoriStatus.error: Color(0xFFA32F2F),
-        HiyoriStatus.neutral: Color(0xFF6B6660),
+      const HiyoriPalette study = HiyoriPalette.study;
+      final Map<HiyoriStatus, Color> expected = <HiyoriStatus, Color>{
+        HiyoriStatus.live: study.success,
+        HiyoriStatus.ready: study.accent,
+        HiyoriStatus.pending: study.warning,
+        HiyoriStatus.offline: study.textSecondary,
+        HiyoriStatus.error: study.danger,
+        HiyoriStatus.neutral: study.textMuted,
       };
 
       for (final HiyoriStatus status in HiyoriStatus.values) {

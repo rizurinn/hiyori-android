@@ -103,22 +103,37 @@ void main() {
       expect(cinema.brightness, Brightness.dark);
     });
 
-    test('the light palette stays neutral with a single accent', () {
-      expect(study.canvas, const Color(0xFFFAF9F7)); // warm paper
-      expect(study.surfaceHeader, const Color(0xFFFCFBF9)); // hair off surface
-      expect(study.border, const Color(0xFFE6E3DD)); // hairline, not a tint
-      expect(study.accent, const Color(0xFF1F5C4A)); // deep green
-      expect(study.furigana, const Color(0xFF34614F)); // accent, softened
-      // The chrome must not be blue any more: that tint is what made the app
-      // read as a template.
+    test('day is warm paper, night is dark, and sunlight carries its own ink', () {
       expect(study.canvas.b, lessThan(study.canvas.r));
-      expect(study.textPrimary.b, lessThanOrEqualTo(study.textPrimary.r));
+      expect(study.canvas.computeLuminance(), greaterThan(0.9));
+      expect(cinema.canvas.computeLuminance(), lessThan(0.02));
+      expect(contrastRatio(study.onSun, study.sun), greaterThanOrEqualTo(4.5));
+      expect(contrastRatio(cinema.onSun, cinema.sun), greaterThanOrEqualTo(4.5));
+      // The greeting has to be readable on both ends of every sky.
+      for (final HiyoriSky sky in HiyoriSky.values) {
+        for (final Color ground in <Color>[sky.top, sky.bottom]) {
+          expect(
+            contrastRatio(sky.ink, ground),
+            greaterThanOrEqualTo(4.5),
+            reason: sky.name,
+          );
+        }
+      }
     });
 
-    test('the cinema palette keeps the player shell values', () {
-      expect(cinema.surface, const Color(0xFF1A1A1A));
-      expect(cinema.surfaceOverlay, const Color(0xFF202020));
-      expect(cinema.accent, const Color(0xFF7FBFA4)); // mint
+    test('the sky follows the clock', () {
+      HiyoriSky at(int hour) => HiyoriSky.at(DateTime(2026, 12, 27, hour));
+      expect(<int>[3, 4, 10, 11, 14, 15, 17, 18, 23].map(at), <HiyoriSky>[
+        HiyoriSky.night,
+        HiyoriSky.morning,
+        HiyoriSky.morning,
+        HiyoriSky.day,
+        HiyoriSky.day,
+        HiyoriSky.evening,
+        HiyoriSky.evening,
+        HiyoriSky.night,
+        HiyoriSky.night,
+      ]);
     });
 
     test('cards are flat; only floating sheets carry elevation', () {

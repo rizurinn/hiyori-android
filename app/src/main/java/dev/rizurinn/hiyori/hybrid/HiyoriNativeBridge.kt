@@ -32,6 +32,7 @@ import dev.rizurinn.hiyori.data.PartOfSpeech
 import dev.rizurinn.hiyori.data.RubyRunPayload
 import dev.rizurinn.hiyori.data.StudyLanguage
 import dev.rizurinn.hiyori.data.SubtitleCue
+import dev.rizurinn.hiyori.data.Thumbnails
 import dev.rizurinn.hiyori.data.SubtitleHit
 import dev.rizurinn.hiyori.data.SubtitleParser
 import dev.rizurinn.hiyori.data.SubtitleWebClient
@@ -64,11 +65,16 @@ class HiyoriNativeBridge(
         ) { store.rawLegacyCardsJson() }.also { vocabularyStore = it }
     private val anki = AnkiDroidApi(activity.applicationContext)
     private val scanner = MediaScanner(activity.applicationContext, store)
+    private val thumbnails = Thumbnails(activity.applicationContext)
     private val io = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "hiyori-dictionary-io").apply { isDaemon = true }
     }
     // Slow catalogues must not hold up the dictionary, the player or other results.
     private val aiIo = Executors.newSingleThreadExecutor()
+    // One picture at a time, behind everything else.
+    private val thumbnailIo = Executors.newSingleThreadExecutor { work ->
+        Thread(work, "hiyori-thumbnails").apply { priority = Thread.MIN_PRIORITY }
+    }
     private val catalogIo = Executors.newFixedThreadPool(4)
     private val ajatt = AjattCatalog(activity.cacheDir)
     private val sources = listOf("ajatt", "jimaku")
@@ -163,13 +169,6 @@ class HiyoriNativeBridge(
                 }
                 "downloadSubtitle" -> onIo(result) { downloadSubtitle(call) }
                 "selectSubtitleFile" -> onIo(result) { selectSubtitleFile(call) }
-                "subtitleSearchUrl" -> result.success(
-                    subtitleSearchUrl(call.string("source"), call.string("query")),
-                )
-                "setJimakuApiKey" -> {
-                    store.saveJimakuApiKey(call.string("apiKey").trim().ifBlank { null })
-                    result.success(null)
-                }
                 "getSubtitleSourceSettings" -> result.success(subtitleSourceSettingsPayload())
                 "saveSubtitleSourceSettings" -> {
                     val args = call.argumentsMap()
@@ -265,7 +264,6 @@ class HiyoriNativeBridge(
                         dictionaryStatus()
                     }
                 }
-                "dictionaryStatus" -> onIo(result) { dictionaryStatus() }
                 "dictionaries" -> onIo(result) { dictionaryList() }
                 "setDictionaryEnabled" -> onIo(result) {
                     dictionary.setDictionaryEnabled(call.long("id"), call.bool("enabled"))
@@ -331,9 +329,6 @@ class HiyoriNativeBridge(
                         "decks" to anki.decks().map { mapOf("id" to it.id, "name" to it.name) },
                         "models" to anki.models().map { mapOf("id" to it.id, "name" to it.name) },
                     )
-                }
-                "ankiFields" -> onIo(result) {
-                    mapOf("fields" to anki.models().firstOrNull { it.id == call.long("modelId") }?.fields.orEmpty())
                 }
                 "ankiRequestPermission" -> if (anki.status() != AnkiStatus.PermissionMissing || pendingAnkiPermission != null) {
                     result.success(ankiStatusName())
@@ -485,6 +480,7 @@ class HiyoriNativeBridge(
                     )
                     result.success(null)
                 }
+                "thumbnail" -> onIo(result, thumbnailIo) { thumbnails.path(call.string("uri"), call.long("durationMs")) }
                 "openSource" -> openSource(Uri.parse(call.string("uri")), result)
                 "relinkSource" -> {
                     pendingRelinkUri = call.string("uri")
@@ -1511,6 +1507,7 @@ class HiyoriNativeBridge(
         aiIo.execute { aiCacheStore?.close() }
         aiIo.shutdown()
         catalogIo.shutdownNow()
+        thumbnailIo.shutdownNow()
         io.shutdown()
     }
 

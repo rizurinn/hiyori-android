@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show File;
 import 'dart:math' show max;
 import 'dart:ui' show ImageFilter;
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
@@ -32,6 +33,7 @@ part 'app_shell/immersion_card.dart';
 part 'app_shell/backup_card.dart';
 part 'app_shell/media_scan_card.dart';
 part 'app_shell/offset_sheet.dart';
+part 'app_shell/video_thumb.dart';
 
 @visibleForTesting
 const hiyoriChannel = MethodChannel('dev.rizurinn.hiyori/app');
@@ -2871,6 +2873,8 @@ class _HiyoriShellState extends State<HiyoriShell>
     _visited.add(widget.state.destination);
     return Scaffold(
       body: SafeArea(
+        // The sky on the home page runs up behind the status bar.
+        top: widget.state.destination != Destination.library,
         bottom: false,
         child: FadeTransition(
           key: const Key('tab-entrance'),
@@ -2909,19 +2913,19 @@ class _HiyoriShellState extends State<HiyoriShell>
             widget.state.open(Destination.values[index]),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.video_library_outlined),
-            selectedIcon: Icon(Icons.video_library),
-            label: 'Library',
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home_rounded),
+            label: 'Beranda',
           ),
           NavigationDestination(
-            icon: Icon(Icons.menu_book_outlined),
-            selectedIcon: Icon(Icons.menu_book),
-            label: 'Cards',
+            icon: Icon(Icons.style_outlined),
+            selectedIcon: Icon(Icons.style_rounded),
+            label: 'Kartu',
           ),
           NavigationDestination(
             icon: Icon(Icons.settings_outlined),
             selectedIcon: Icon(Icons.settings),
-            label: 'Settings',
+            label: 'Pengaturan',
           ),
         ],
       ),
@@ -3021,7 +3025,7 @@ class LanguageSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SectionCard(
-      title: 'Study language',
+      title: 'Bahasa yang dipelajari',
       child: SegmentedButton<StudyLanguage>(
         segments: <ButtonSegment<StudyLanguage>>[
           for (final StudyLanguage language in StudyLanguage.values)
@@ -3046,33 +3050,25 @@ int? repeatSeekTarget(int positionMs, int? repeatStartMs, int? repeatEndMs) {
 }
 
 class PageHeader extends StatelessWidget {
-  const PageHeader({super.key, required this.eyebrow, required this.title});
+  const PageHeader({super.key, required this.title, this.subtitle});
 
-  final String eyebrow;
   final String title;
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
     final HiyoriTokens tokens = HiyoriTokens.of(context);
-    final HiyoriPalette palette = tokens.palette;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          eyebrow.toUpperCase(),
-          style: (tokens.text.labelSmall ?? const TextStyle()).copyWith(
-            color: palette.accent,
-            letterSpacing: 1.4,
-            fontWeight: FontWeight.w800,
+      children: <Widget>[
+        Text(title, style: tokens.text.displaySmall),
+        if (subtitle != null)
+          Text(
+            subtitle!,
+            style: tokens.text.bodyMedium?.copyWith(
+              color: tokens.palette.textMuted,
+            ),
           ),
-        ),
-        const SizedBox(height: HiyoriSpace.xxs),
-        Text(
-          title,
-          style: tokens.text.displaySmall?.copyWith(
-            fontWeight: FontWeight.w900,
-          ),
-        ),
       ],
     );
   }

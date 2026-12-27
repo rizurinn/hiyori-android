@@ -916,8 +916,6 @@ class _PlayerCardState extends State<PlayerCard> {
   );
 
   Widget _titleBar() {
-    final title = widget.state.sourceTitle;
-    final episode = episodeIn(title);
     return Row(
       children: [
         IconButton(
@@ -928,10 +926,7 @@ class _PlayerCardState extends State<PlayerCard> {
         ),
         Expanded(
           child: Text(
-            [
-              subtitleTitle(title),
-              if (episode != null) 'Episode $episode',
-            ].join(' · '),
+            videoTitle(widget.state.sourceTitle),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
@@ -1096,14 +1091,20 @@ class _PlayerCardState extends State<PlayerCard> {
                       ),
                 icon: const Icon(Icons.skip_previous),
               ),
-              IconButton.filledTonal(
+              IconButton.filled(
                 key: const Key('player-play-toggle-row'),
+                iconSize: 32,
+                style: IconButton.styleFrom(
+                  fixedSize: const Size.square(56),
+                  backgroundColor: _paletteOf(context).sun,
+                  foregroundColor: _paletteOf(context).onSun,
+                ),
                 tooltip: isPlaying ? 'Jeda' : 'Putar',
                 onPressed: activeController == null ? null : togglePlayback,
                 icon: ValueListenableBuilder<bool>(
                   valueListenable: isPlayingNotifier,
                   builder: (context, playing, _) =>
-                      Icon(playing ? Icons.pause : Icons.play_arrow),
+                      Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
                 ),
               ),
               IconButton(
@@ -1248,7 +1249,8 @@ class _PlayerCardState extends State<PlayerCard> {
         seekBar,
         Wrap(
           alignment: WrapAlignment.center,
-          spacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: HiyoriSpace.xs,
           children: transport,
         ),
         SingleChildScrollView(

@@ -2,15 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 /// Design tokens for Hiyori.
 ///
-/// Two palettes share one semantic vocabulary so no widget ever names a hex
-/// value directly:
+/// Hiyori (日和) means fine weather. The look follows from that: warm daylight,
+/// a leaf-green accent, and one sunny yellow for the next thing to press. The
+/// sky over the home page is the only place with more colour.
 ///
-/// * [HiyoriPalette.study] — the light default. Warm off-white paper, ink text,
-///   one deep-green accent. Flat surfaces, 1 px hairlines, no coloured rails
-///   and no offset shadows: hierarchy comes from type weight and spacing, not
-///   from decoration.
-/// * [HiyoriPalette.cinema] — the dark shell: near-black ink, the same accent
-///   lifted to mint for contrast, hairline borders.
+/// * [HiyoriPalette.study]: day. * [HiyoriPalette.cinema]: night.
 ///
 /// Every text/background pair below is covered by `test/theme_test.dart`, which
 /// fails if any pair drops under WCAG AA.
@@ -36,6 +32,8 @@ class HiyoriPalette {
     required this.accentSoft,
     required this.accentWarm,
     required this.accentWarmSoft,
+    required this.sun,
+    required this.onSun,
     required this.success,
     required this.successSoft,
     required this.successBorder,
@@ -64,33 +62,31 @@ class HiyoriPalette {
     required this.shadowSoft,
   });
 
-  /// Light palette: warm paper, ink text, one green accent.
-  ///
-  /// Deliberately low-chroma. The accent is the only saturated colour on a
-  /// screen, so a status pill or a pitch-accent tag reads as information
-  /// instead of decoration.
+  /// Day.
   static const study = HiyoriPalette(
-    name: 'linen',
+    name: 'siang',
     brightness: Brightness.light,
-    canvas: Color(0xFFFAF9F7),
-    canvasTint: Color(0xFFF3F1EC),
+    canvas: Color(0xFFFAF7F0),
+    canvasTint: Color(0xFFF3EEE2),
     surface: Color(0xFFFFFFFF),
-    surfaceSunken: Color(0xFFF5F4F1),
+    surfaceSunken: Color(0xFFF6F2E9),
     // Only a hair off the card: the luminance step separates the header, not a
     // coloured rail.
-    surfaceHeader: Color(0xFFFCFBF9),
+    surfaceHeader: Color(0xFFFFFFFF),
     surfaceOverlay: Color(0xFFFFFFFF),
-    border: Color(0xFFE6E3DD),
-    borderSubtle: Color(0xFFEFEDE8),
-    borderStrong: Color(0xFFD3CFC7),
-    textPrimary: Color(0xFF1C1B19),
-    textSecondary: Color(0xFF45423C),
-    textMuted: Color(0xFF6B6660),
+    border: Color(0xFFECE6DA),
+    borderSubtle: Color(0xFFF3EFE6),
+    borderStrong: Color(0xFFD6CEBE),
+    textPrimary: Color(0xFF1E211C),
+    textSecondary: Color(0xFF464B42),
+    textMuted: Color(0xFF666A5F),
     textOnAccent: Color(0xFFFFFFFF),
-    accent: Color(0xFF1F5C4A),
-    accentSoft: Color(0xFFE7EFEA),
+    accent: Color(0xFF12694F),
+    accentSoft: Color(0xFFDDF1E8),
     accentWarm: Color(0xFF8A5A12),
     accentWarmSoft: Color(0xFFFAF3E6),
+    sun: Color(0xFFFFC94D),
+    onSun: Color(0xFF3A2A05),
     success: Color(0xFF1F6B3F),
     successSoft: Color(0xFFEDF5F0),
     successBorder: Color(0xFFBFD8C7),
@@ -100,9 +96,9 @@ class HiyoriPalette {
     danger: Color(0xFFA32F2F),
     dangerSoft: Color(0xFFFAEDED),
     dangerBorder: Color(0xFFE2BFBF),
-    skeletonBase: Color(0xFFF0EEE9),
-    skeletonHighlight: Color(0xFFFAF9F7),
-    furigana: Color(0xFF34614F),
+    skeletonBase: Color(0xFFF1EDE3),
+    skeletonHighlight: Color(0xFFFAF7F0),
+    furigana: Color(0xFF2B6A55),
     pitchHeiban: Color(0xFF1F6B3F),
     pitchHeibanSoft: Color(0xFFEDF5F0),
     pitchHeibanBorder: Color(0xFFBFD8C7),
@@ -119,27 +115,29 @@ class HiyoriPalette {
     shadowSoft: Color(0x0F1C1B19),
   );
 
-  /// Dark palette: near-black ink, mint accent.
+  /// Night.
   static const cinema = HiyoriPalette(
-    name: 'cinema',
+    name: 'malam',
     brightness: Brightness.dark,
-    canvas: Color(0xFF131313),
-    canvasTint: Color(0xFF171717),
-    surface: Color(0xFF1A1A1A),
-    surfaceSunken: Color(0xFF151515),
-    surfaceHeader: Color(0xFF1F1F1F),
-    surfaceOverlay: Color(0xFF202020),
-    border: Color(0xFF2E2E2E),
-    borderSubtle: Color(0xFF242424),
-    borderStrong: Color(0xFF414141),
-    textPrimary: Color(0xFFF2F0EC),
-    textSecondary: Color(0xFFC9C6C0),
-    textMuted: Color(0xFFA3A099),
-    textOnAccent: Color(0xFF0F1512),
-    accent: Color(0xFF7FBFA4),
-    accentSoft: Color(0xFF1E2A24),
+    canvas: Color(0xFF101613),
+    canvasTint: Color(0xFF141B18),
+    surface: Color(0xFF19211D),
+    surfaceSunken: Color(0xFF131A17),
+    surfaceHeader: Color(0xFF19211D),
+    surfaceOverlay: Color(0xFF202A25),
+    border: Color(0xFF2A352F),
+    borderSubtle: Color(0xFF222C27),
+    borderStrong: Color(0xFF435249),
+    textPrimary: Color(0xFFEFF3EE),
+    textSecondary: Color(0xFFC6CEC7),
+    textMuted: Color(0xFF9CA89F),
+    textOnAccent: Color(0xFF0B1712),
+    accent: Color(0xFF7FD1AE),
+    accentSoft: Color(0xFF1E3329),
     accentWarm: Color(0xFFE5B678),
     accentWarmSoft: Color(0xFF241D12),
+    sun: Color(0xFFFFC94D),
+    onSun: Color(0xFF3A2A05),
     success: Color(0xFF84D2A2),
     successSoft: Color(0xFF16231A),
     successBorder: Color(0xFF2F6B49),
@@ -149,9 +147,9 @@ class HiyoriPalette {
     danger: Color(0xFFE88E8E),
     dangerSoft: Color(0xFF261616),
     dangerBorder: Color(0xFF7A3434),
-    skeletonBase: Color(0xFF1F1F1F),
-    skeletonHighlight: Color(0xFF262626),
-    furigana: Color(0xFF9CC9B2),
+    skeletonBase: Color(0xFF1E2723),
+    skeletonHighlight: Color(0xFF27322C),
+    furigana: Color(0xFF9BD3BA),
     pitchHeiban: Color(0xFF84D2A2),
     pitchHeibanSoft: Color(0xFF16231A),
     pitchHeibanBorder: Color(0xFF2F6B49),
@@ -205,6 +203,10 @@ class HiyoriPalette {
   /// Warm accent (study chips, active sentence marker).
   final Color accentWarm;
   final Color accentWarmSoft;
+
+  /// Sunlight: the one thing to press next (play, continue). Never a text colour.
+  final Color sun;
+  final Color onSun;
 
   final Color success;
   final Color successSoft;
@@ -288,8 +290,7 @@ abstract final class HiyoriSpace {
   static const double touchTarget = 48;
 }
 
-/// Three radii and a pill. Small on purpose: on a phone a 16 px corner already
-/// reads as a bubble, so panels sit at 10 and controls at 8.
+/// Four radii and a pill, soft enough to feel friendly without turning panels into bubbles.
 abstract final class HiyoriRadius {
   static const double tag = 8;
   static const double button = 12;
@@ -339,14 +340,12 @@ abstract final class HiyoriMotion {
   }
 }
 
-/// One display face (the platform UI face) and one text face (the same family,
-/// scaled) on a six-step scale, plus the CJK metrics that keep ruby from
-/// clipping. Hiyori ships no bundled fonts: Android's `sans-serif` resolves to
-/// Roboto for Latin and Noto Sans CJK for Japanese, and the fallback chain
-/// covers OEM and desktop previews.
+/// Nunito for Latin text and digits, bundled as three small Latin-only files
+/// (OFL, `fonts/OFL.txt`). Japanese falls through to the phone's own Noto Sans
+/// CJK, so no Japanese font is shipped.
 abstract final class HiyoriType {
-  static const String family = 'sans-serif';
-  static const String displayFamily = 'sans-serif';
+  static const String family = 'Nunito';
+  static const String displayFamily = 'Nunito';
 
   /// Japanese fallbacks, in priority order. `Noto Sans CJK JP` is what Android
   /// uses; the others cover previewers and OEM skins.
@@ -385,7 +384,7 @@ abstract final class HiyoriType {
 
   static const FontWeight furiganaWeight = FontWeight.w600;
 
-  static const double displaySize = 26;
+  static const double displaySize = 28;
   static const double titleSize = 18;
   static const double subtitleSize = 16;
   static const double bodySize = 15;
@@ -406,9 +405,6 @@ abstract final class HiyoriType {
 
   /// The full text theme. `height` is set per role so a Japanese title and a
   /// Latin title sit on the same rhythm.
-  ///
-  /// Headings stop at w600 with negative tracking: heavy bold display type is
-  /// the fastest way for an interface to look machine-made.
   static TextTheme textTheme(HiyoriPalette palette) {
     final Color primary = palette.textPrimary;
     final Color secondary = palette.textSecondary;
@@ -431,32 +427,14 @@ abstract final class HiyoriType {
     );
 
     return TextTheme(
-      displaySmall: base(
-        displaySize,
-        FontWeight.w600,
-        primary,
-        1.16,
-        tracking: -0.6,
-      ),
-      headlineSmall: base(
-        titleSize,
-        FontWeight.w600,
-        primary,
-        1.3,
-        tracking: -0.3,
-      ),
-      titleMedium: base(
-        subtitleSize,
-        FontWeight.w600,
-        primary,
-        1.35,
-        tracking: -0.15,
-      ),
-      bodyLarge: base(bodySize, FontWeight.w400, primary, latinHeight),
-      bodyMedium: base(bodySize, FontWeight.w400, secondary, latinHeight),
-      labelLarge: base(labelSize, FontWeight.w500, secondary, 1.3),
-      labelMedium: base(captionSize, FontWeight.w500, muted, 1.3),
-      labelSmall: base(11, FontWeight.w500, muted, 1.2, tracking: 0.4),
+      displaySmall: base(displaySize, FontWeight.w800, primary, 1.16, tracking: -0.4),
+      headlineSmall: base(titleSize, FontWeight.w800, primary, 1.3, tracking: -0.2),
+      titleMedium: base(subtitleSize, FontWeight.w700, primary, 1.35),
+      bodyLarge: base(bodySize, FontWeight.w500, primary, latinHeight),
+      bodyMedium: base(bodySize, FontWeight.w500, secondary, latinHeight),
+      labelLarge: base(labelSize, FontWeight.w700, secondary, 1.3),
+      labelMedium: base(captionSize, FontWeight.w600, muted, 1.3),
+      labelSmall: base(11, FontWeight.w700, muted, 1.2, tracking: 0.4),
     );
   }
 }

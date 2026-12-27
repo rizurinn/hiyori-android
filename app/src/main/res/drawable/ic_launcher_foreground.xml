@@ -1,7 +1,12 @@
+<!-- Teru, Hiyori's own mascot: a teru teru bozu, the cloth doll hung up to ask for a sunny day. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#B89AF7" android:pathData="M54,28A26,26 0,1 0,54 80A26,26 0,1 0,54 28"/>
-    <path android:fillColor="#10131A" android:pathData="M41,42h7v24h-7zM60,42h7v24h-7zM48,51h12v7h-12z"/>
-    <path android:fillColor="#FF8066" android:pathData="M54,15l4,9h-8zM54,93l-4,-9h8zM15,54l9,-4v8zM93,54l-9,4v-8z"/>
+    <path android:strokeColor="#12694F" android:strokeWidth="1.8" android:pathData="M54,0V28"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M46,58C44,68 38,76 33,83q5.2,4.5 10.5,0q5.2,4.5 10.5,0q5.2,4.5 10.5,0q5.2,4.5 10.5,0C70,76 64,68 62,58z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M54,26a18,18 0,1 0,0.01 0z"/>
+    <path android:fillColor="#12694F" android:pathData="M44.5,57h19a3,3 0,0 1,0 6h-19a3,3 0,0 1,0 -6z"/>
+    <path android:fillColor="#12694F" android:pathData="M50.5,67.6v9.8a1,1 0,0 0,1.5 0.9l8,-4.9a1,1 0,0 0,0 -1.8l-8,-4.9a1,1 0,0 0,-1.5 0.9z"/>
+    <path android:strokeColor="#24352E" android:strokeWidth="2" android:strokeLineCap="round" android:pathData="M44.5,45q2.5,-3 5,0M58.5,45q2.5,-3 5,0M51.5,49.5q2.5,2.6 5,0"/>
+    <path android:fillColor="#F7A8A0" android:pathData="M43,47.4a2.2,2.2 0,1 0,0.01 0zM65,47.4a2.2,2.2 0,1 0,0.01 0z"/>
 </vector>

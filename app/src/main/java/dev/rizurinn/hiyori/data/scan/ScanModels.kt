@@ -107,7 +107,8 @@ object ScanLibrary {
      * entry (0 when unknown), or null when it can no longer be read.
      *
      * A readable entry keeps its URI. An unreadable one (restored backup, revoked permission) moves to
-     * the scanned file of the same name, unless several files have that name.
+     * the scanned file of the same name and length. The name alone is not enough: every series has an
+     * "01.mkv", and a deleted episode must not hand its subtitle and position to another one.
      */
     fun reconcile(
         found: List<ScannedVideo>,
@@ -117,13 +118,16 @@ object ScanLibrary {
         val videos = found.toMutableList()
         val relinks = LinkedHashMap<String, ScannedVideo>()
         val known = found.mapTo(HashSet()) { it.uri }
+        val opened = history.mapTo(HashSet()) { it.uri }
         val byName = found.groupBy { it.name.lowercase() }
         for (source in history) {
             if (source.uri in known) continue
             val same = byName[source.title.lowercase()] ?: continue
             val size = sizeOf(source.uri)
             if (size == null) {
-                same.singleOrNull()?.takeIf { it !in relinks.values }?.let { relinks[source.uri] = it }
+                same.singleOrNull { sameLength(it.durationMs, source.durationMs) }
+                    ?.takeIf { it !in relinks.values && it.uri !in opened }
+                    ?.let { relinks[source.uri] = it }
             } else if (size > 0) {
                 val index = videos.indexOfFirst { it in same && it.sizeBytes == size }
                 if (index >= 0) videos[index] = videos[index].copy(uri = source.uri)
@@ -131,6 +135,8 @@ object ScanLibrary {
         }
         return Reconciled(videos, relinks)
     }
+
+    private fun sameLength(a: Long, b: Long): Boolean = a > 0L && b > 0L && kotlin.math.abs(a - b) <= 1_000L
 
     private val digits = Regex("""\d+""")
 

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/hiyori.dart';
+
 /// Playback speeds offered by the HUD speed button, in cycle order.
 const List<double> kSpeedSteps = <double>[0.75, 1.0, 1.25, 1.5, 2.0];
 
@@ -144,7 +146,10 @@ class PlayerHud extends StatelessWidget {
                             key: const Key('player-play-toggle'),
                             tooltip: playing ? 'Jeda' : 'Putar',
                             iconSize: 38,
-                            color: Theme.of(context).colorScheme.onPrimary,
+                            style: IconButton.styleFrom(
+                              backgroundColor: HiyoriPalette.study.sun,
+                              foregroundColor: HiyoriPalette.study.onSun,
+                            ),
                             onPressed: onTogglePlay,
                             icon: Icon(playing ? Icons.pause : Icons.play_arrow),
                           ),

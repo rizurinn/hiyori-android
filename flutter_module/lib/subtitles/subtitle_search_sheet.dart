@@ -52,6 +52,21 @@ String subtitleTitle(String name) => name
     .replaceAll('_', ' ')
     .trim();
 
+/// A file name as a person would say it: "Frieren · Episode 2".
+String videoTitle(String name) {
+  final String title = subtitleTitle(name);
+  final String stem = name
+      .replaceFirst(
+        RegExp(r'\.(?:mp4|mkv|avi|webm|mov|m4v|ts|m2ts)$', caseSensitive: false),
+        '',
+      )
+      .trim();
+  if (title.isEmpty) return stem;
+  final int? episode = episodeIn(name);
+  // Nothing was cut off, so the number is still in the title.
+  return episode == null || title == stem ? title : '$title · Episode $episode';
+}
+
 /// One subtitle file found by the online search (native `SubtitleWebClient`).
 @immutable
 class SubtitleHit {

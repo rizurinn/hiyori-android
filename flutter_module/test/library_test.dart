@@ -259,12 +259,13 @@ void main() {
       await tester.pumpWidget(_libraryHarness(state));
       await tester.pumpAndSettle();
 
-      expect(find.text('Episode 01'), findsOneWidget);
+      expect(find.text('Episode\u00A001'), findsOneWidget);
       expect(find.text('Podcast harian'), findsOneWidget);
-      expect(find.text('Berjalan'), findsWidgets);
-      expect(find.text('Selesai'), findsWidgets);
-      expect(find.textContaining('25%'), findsWidgets);
-      expect(find.textContaining('Belum ada subtitle'), findsWidgets);
+      // The unfinished video leads the page and is not repeated in the list.
+      expect(find.byKey(const Key('home-continue')), findsOneWidget);
+      expect(find.text('Sisa 12 menit'), findsOneWidget);
+      expect(find.textContaining('Selesai · '), findsWidgets);
+      expect(find.text('Tanpa subtitle'), findsOneWidget);
     });
 
     testWidgets('search narrows the list and empty results offer a reset', (
@@ -280,8 +281,9 @@ void main() {
 
       await tester.enterText(find.byType(TextField), 'podcast');
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home-continue')), findsNothing);
       expect(find.text('Podcast harian'), findsOneWidget);
-      expect(find.text('Episode 01'), findsNothing);
+      expect(find.text('Episode\u00A001'), findsNothing);
 
       await tester.enterText(find.byType(TextField), 'tidak ada');
       await tester.pumpAndSettle();
@@ -289,7 +291,7 @@ void main() {
 
       await tester.tap(find.text('Reset filter'));
       await tester.pumpAndSettle();
-      expect(find.text('Episode 01'), findsOneWidget);
+      expect(find.text('Episode\u00A001'), findsOneWidget);
       expect(find.text('Podcast harian'), findsOneWidget);
     });
 
@@ -306,7 +308,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Episode 02'), findsOneWidget);
-      expect(find.text('Episode 01'), findsNothing);
+      expect(find.text('Episode\u00A001'), findsNothing);
     });
 
     testWidgets('opening an item hands the uri to the player', (
@@ -320,7 +322,7 @@ void main() {
       await tester.pumpWidget(_libraryHarness(state));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Episode 01'));
+      await tester.tap(find.text('Episode\u00A001'));
       await tester.pumpAndSettle();
 
       expect(state.mediaUri, 'content://media/episode-01.mp4');
@@ -339,9 +341,11 @@ void main() {
       await tester.pumpWidget(_libraryHarness(state));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('Hapus dari library').first);
+      await tester.tap(find.byTooltip('Menu video').first);
       await tester.pumpAndSettle();
-      expect(find.text('Hapus dari library?'), findsOneWidget);
+      await tester.tap(find.text('Hapus dari beranda'));
+      await tester.pumpAndSettle();
+      expect(find.text('Hapus dari beranda?'), findsOneWidget);
 
       await tester.tap(find.text('Hapus'));
       await tester.pumpAndSettle();
@@ -413,7 +417,7 @@ void main() {
       await tester.pumpWidget(_libraryHarness(state));
       await tester.pumpAndSettle();
 
-      expect(find.text('Library tidak bisa dimuat'), findsOneWidget);
+      expect(find.text('Video tidak bisa dimuat'), findsOneWidget);
       expect(find.textContaining('Berkas rusak'), findsOneWidget);
       expect(find.text('Coba lagi'), findsOneWidget);
     });
@@ -445,7 +449,7 @@ void main() {
       await tester.pumpWidget(shell(state));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Pengaturan'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 40));
       final Finder fade = find.byKey(const Key('tab-entrance'));
@@ -453,10 +457,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<FadeTransition>(fade).opacity.value, 1);
 
-      await tester.tap(find.text('Library'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Beranda'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Media tersimpan'), findsOneWidget);
+      expect(find.text('Video Anda'), findsOneWidget);
       expect(state.destination, Destination.library);
     });
 
@@ -476,7 +480,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Pengaturan'));
       await tester.pump();
       final Finder fade = find.byKey(const Key('tab-entrance'));
       expect(tester.widget<FadeTransition>(fade).opacity.value, 1);
@@ -511,8 +515,12 @@ void main() {
       final double library = offset(LibraryPage);
       expect(library, greaterThan(500));
 
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Pengaturan'));
       await tester.pumpAndSettle();
+      for (final String group in <String>['Pemutar dan subtitle', 'Tampilan']) {
+        await tester.tap(find.byKey(Key('settings-group-$group')));
+        await tester.pumpAndSettle();
+      }
       for (int i = 0; i < 4; i++) {
         await tester.drag(find.byType(SettingsPage), const Offset(0, -600));
         await tester.pumpAndSettle();
@@ -520,10 +528,10 @@ void main() {
       final double settings = offset(SettingsPage);
       expect(settings, greaterThan(1000));
 
-      await tester.tap(find.text('Library'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Beranda'));
       await tester.pumpAndSettle();
       expect(offset(LibraryPage), library);
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Pengaturan'));
       await tester.pumpAndSettle();
       expect(offset(SettingsPage), settings);
 
@@ -554,7 +562,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final Rect header = tester.getRect(find.text('HIYORI'));
+      final Rect header = tester.getRect(find.textContaining('Selamat'));
       expect(header.top, greaterThanOrEqualTo(44));
 
       final Rect navigation = tester.getRect(find.byType(NavigationBar));
@@ -581,7 +589,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Library'));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Beranda'));
       await tester.pumpAndSettle();
 
       final Rect field = tester.getRect(find.byType(TextField));

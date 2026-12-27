@@ -143,7 +143,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Hybrid controls'), findsOneWidget);
+    expect(find.byType(SettingsPage), findsOneWidget);
     // Only a slice of the ~14 cards exists up front — that is the fix.
     final int builtAtTop = tester.widgetList(find.byType(SectionCard)).length;
     expect(builtAtTop, lessThan(6));

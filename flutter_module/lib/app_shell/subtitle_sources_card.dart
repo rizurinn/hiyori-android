@@ -117,12 +117,20 @@ class _SubtitleSourcesCardState extends State<SubtitleSourcesCard> {
               helperMaxLines: 2,
             ),
           ),
-          const SizedBox(height: HiyoriSpace.md),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => widget.state.openSubtitleSearch('nekomoe'),
+              icon: const Icon(Icons.open_in_new_rounded, size: 18),
+              label: const Text('Buka Nekomoe JPSC di browser'),
+            ),
+          ),
+          const SizedBox(height: HiyoriSpace.xs),
           Row(
             children: [
               Expanded(
                 child: Text(
-                  'Impor lokal tetap tersedia tanpa koneksi.',
+                  'Subtitle dari berkas sendiri tetap bisa dipakai tanpa koneksi.',
                   style: palette.text.labelMedium,
                 ),
               ),

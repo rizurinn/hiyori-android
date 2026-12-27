@@ -7,3 +7,4 @@ library;
 export 'hiyori_components.dart';
 export 'hiyori_theme.dart';
 export 'hiyori_tokens.dart';
+export 'teru.dart';

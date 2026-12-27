@@ -38,102 +38,264 @@ class _SettingsPageState extends State<SettingsPage> {
     super.dispose();
   }
 
+  /// Open groups. Only what is open gets built, so the page stays light with all its editors.
+  final Set<String> _open = <String>{};
+
   @override
   Widget build(BuildContext context) {
-    // Lazy sections. The page carries ~14 cards, several of them stateful
-    // editors; building the whole list on every state change was the settings
-    // scroll stutter. ListView.builder only builds what sits near the viewport
-    // and wraps each item in its own RepaintBoundary.
+    final HiyoriTokens tokens = HiyoriTokens.of(context);
     Widget card(Widget child) => RepaintBoundary(child: child);
-    final List<Widget Function()> sections = <Widget Function()>[
-      () => const PageHeader(eyebrow: 'Settings', title: 'Hybrid controls'),
-      () => const SizedBox(height: 18),
-      () => card(SectionCard(
-            title: 'Tema',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SegmentedButton<HiyoriThemeMode>(
-                  segments: HiyoriThemeMode.values
-                      .map(
-                        (HiyoriThemeMode mode) => ButtonSegment<HiyoriThemeMode>(
-                          value: mode,
-                          label: Text(mode.label),
-                          icon: Icon(switch (mode) {
-                            HiyoriThemeMode.system => Icons.brightness_auto,
-                            HiyoriThemeMode.light => Icons.light_mode_outlined,
-                            HiyoriThemeMode.dark => Icons.dark_mode_outlined,
-                          }, size: 18),
-                        ),
-                      )
-                      .toList(),
-                  selected: <HiyoriThemeMode>{state.themeMode},
-                  showSelectedIcon: false,
-                  onSelectionChanged: (Set<HiyoriThemeMode> selection) =>
-                      state.setThemeMode(selection.first),
-                ),
-                const SizedBox(height: HiyoriSpace.xs),
-                Text(
-                  'Pilihan tema langsung berlaku dan tersimpan di setelan native, '
-                  'jadi tetap sama setelah aplikasi dibuka ulang.',
-                  style: HiyoriTokens.of(context).text.labelMedium,
-                ),
-              ],
-            ),
-          )),
-      () => const SizedBox(height: 12),
-      () => card(LanguageSelector(state: state)),
-      () => const SizedBox(height: 12),
-      () => card(SectionCard(
-            title: 'Playback',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Pause on lookup'),
-                  subtitle: const Text(
-                    'Video berhenti saat dictionary sheet terbuka.',
+    final List<(IconData, String, String, List<Widget Function()>)> groups =
+        <(IconData, String, String, List<Widget Function()>)>[
+          (
+            Icons.palette_outlined,
+            'Tampilan',
+            'Tema, bahasa, ukuran teks, furigana',
+            <Widget Function()>[
+              () => card(_ThemeCard(state: state)),
+              () => card(LanguageSelector(state: state)),
+              () => card(_ReaderSection(state: state)),
+            ],
+          ),
+          (
+            Icons.subtitles_outlined,
+            'Pemutar dan subtitle',
+            'Jeda otomatis, gaya subtitle, sumber online',
+            <Widget Function()>[
+              () => card(
+                SectionCard(
+                  title: 'Saat mencari kata',
+                  child: SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Jeda video'),
+                    subtitle: const Text(
+                      'Video berhenti selama kamus terbuka.',
+                    ),
+                    value: state.pauseOnLookup,
+                    onChanged: state.setPauseOnLookup,
                   ),
-                  value: state.pauseOnLookup,
-                  onChanged: state.setPauseOnLookup,
                 ),
-              ],
+              ),
+              () => card(_SubtitleStyleCard(state: state)),
+              () => SubtitleSourcesCard(state: state),
+            ],
+          ),
+          (
+            Icons.folder_open_rounded,
+            'Pindai media',
+            'Folder video, galeri, saringan',
+            <Widget Function()>[() => MediaScanCard(state: state)],
+          ),
+          (
+            Icons.menu_book_outlined,
+            'Kamus',
+            'JMdict dan kamus Yomichan',
+            <Widget Function()>[() => DictionarySectionCard(state: state)],
+          ),
+          (
+            Icons.translate_rounded,
+            'Terjemahan AI',
+            'Platform, kunci API, bahasa tujuan',
+            <Widget Function()>[() => AiSettingsCard(state: state)],
+          ),
+          (
+            Icons.style_outlined,
+            'AnkiDroid',
+            'Dek, tipe catatan, pemetaan',
+            <Widget Function()>[() => _AnkiSection(state: state)],
+          ),
+          (
+            Icons.shield_outlined,
+            'Cadangan',
+            'Simpan, bagikan, atau pulihkan data',
+            <Widget Function()>[() => BackupCard(state: state)],
+          ),
+        ];
+    // Keyed, so opening one group never rebuilds the editors of another and drops what was typed.
+    final List<(String, Widget Function())> rows =
+        <(String, Widget Function())>[
+          (
+            'judul',
+            () => const Padding(
+              padding: EdgeInsets.only(bottom: HiyoriSpace.sm),
+              child: PageHeader(title: 'Pengaturan'),
             ),
-          )),
-      () => const SizedBox(height: 12),
-      () => card(_SubtitleStyleCard(state: state)),
-      () => const SizedBox(height: 12),
-      () => card(_ReaderSection(state: state)),
-      () => const SizedBox(height: 12),
-      () => _RetainedEditor(child: DictionarySectionCard(state: state)),
-      () => const SizedBox(height: 12),
-      () => _RetainedEditor(child: _AnkiSection(state: state)),
-      () => const SizedBox(height: 12),
-      () => _RetainedEditor(child: MediaScanCard(state: state)),
-      () => const SizedBox(height: 12),
-      () => _RetainedEditor(child: BackupCard(state: state)),
-      () => const SizedBox(height: 12),
-      () => _RetainedEditor(child: SubtitleSourcesCard(state: state)),
-      () => const SizedBox(height: 12),
-      () => _RetainedEditor(child: AiSettingsCard(state: state)),
-    ];
+          ),
+          for (final (icon, title, summary, cards) in groups) ...[
+            (
+              title,
+              () => _GroupTile(
+                icon: icon,
+                title: title,
+                summary: summary,
+                open: _open.contains(title),
+                onTap: () => setState(
+                  () => _open.contains(title)
+                      ? _open.remove(title)
+                      : _open.add(title),
+                ),
+              ),
+            ),
+            if (_open.contains(title))
+              for (final (int index, Widget Function() build) in cards.indexed)
+                (
+                  '$title $index',
+                  () => Padding(
+                    padding: const EdgeInsets.only(bottom: HiyoriSpace.sm),
+                    child: build(),
+                  ),
+                ),
+          ],
+          (
+            'teru',
+            () => Padding(
+              padding: const EdgeInsets.only(top: HiyoriSpace.lg),
+              child: Column(
+                children: <Widget>[
+                  const Teru(size: 72),
+                  const SizedBox(height: HiyoriSpace.xs),
+                  Text(
+                    'Hiyori (日和): hari yang cerah',
+                    style: tokens.text.labelMedium,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ];
     return KeyedSubtree(
       key: ValueKey<int>(state.restores),
       child: ListView.builder(
         key: const Key('settings-list'),
-        padding: const EdgeInsets.all(20),
-        itemCount: sections.length,
-        itemBuilder: (BuildContext context, int index) => sections[index](),
+        padding: const EdgeInsets.fromLTRB(
+          HiyoriSpace.md,
+          HiyoriSpace.lg,
+          HiyoriSpace.md,
+          HiyoriSpace.xl,
+        ),
+        itemCount: rows.length,
+        findChildIndexCallback: (Key key) {
+          final int index = rows.indexWhere(
+            ((String, Widget Function()) row) =>
+                ValueKey<String>(row.$1) == key,
+          );
+          return index < 0 ? null : index;
+        },
+        itemBuilder: (BuildContext context, int index) => _RetainedEditor(
+          key: ValueKey<String>(rows[index].$1),
+          child: rows[index].$2(),
+        ),
       ),
     );
   }
 }
 
+/// A settings group: icon, name and what is inside. A tap opens its cards right below.
+class _GroupTile extends StatelessWidget {
+  const _GroupTile({
+    required this.icon,
+    required this.title,
+    required this.summary,
+    required this.open,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String summary;
+  final bool open;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final HiyoriTokens tokens = HiyoriTokens.of(context);
+    final HiyoriPalette palette = tokens.palette;
+    return Semantics(
+      button: true,
+      expanded: open,
+      child: InkWell(
+        key: Key('settings-group-$title'),
+        borderRadius: HiyoriRadius.cardAll,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: HiyoriSpace.sm),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: open ? palette.accent : palette.accentSoft,
+                  borderRadius: HiyoriRadius.buttonAll,
+                ),
+                child: Icon(
+                  icon,
+                  size: 22,
+                  color: open ? palette.textOnAccent : palette.accent,
+                ),
+              ),
+              const SizedBox(width: HiyoriSpace.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(title, style: tokens.text.titleMedium),
+                    Text(
+                      summary,
+                      style: TextStyle(fontSize: 13, color: palette.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+              AnimatedRotation(
+                turns: open ? 0.5 : 0,
+                duration: HiyoriMotion.respect(context, HiyoriMotion.state),
+                child: Icon(
+                  Icons.expand_more_rounded,
+                  color: palette.textMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ThemeCard extends StatelessWidget {
+  const _ThemeCard({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) => SectionCard(
+    title: 'Tema',
+    child: SegmentedButton<HiyoriThemeMode>(
+      segments: <ButtonSegment<HiyoriThemeMode>>[
+        for (final HiyoriThemeMode mode in HiyoriThemeMode.values)
+          ButtonSegment<HiyoriThemeMode>(
+            value: mode,
+            label: Text(mode.label),
+            icon: Icon(switch (mode) {
+              HiyoriThemeMode.system => Icons.brightness_auto,
+              HiyoriThemeMode.light => Icons.light_mode_outlined,
+              HiyoriThemeMode.dark => Icons.dark_mode_outlined,
+            }, size: 18),
+          ),
+      ],
+      selected: <HiyoriThemeMode>{state.themeMode},
+      showSelectedIcon: false,
+      onSelectionChanged: (Set<HiyoriThemeMode> selection) =>
+          state.setThemeMode(selection.first),
+    ),
+  );
+}
+
 /// Build on first scroll into view, retain drafts and loaded (even empty)
 /// provider results only for this visit to Settings.
 class _RetainedEditor extends StatefulWidget {
-  const _RetainedEditor({required this.child});
+  const _RetainedEditor({super.key, required this.child});
   final Widget child;
 
   @override
@@ -172,7 +334,9 @@ class _SubtitleStyleCardState extends State<_SubtitleStyleCard> {
     super.didUpdateWidget(oldWidget);
     // An external change (reset button, bootstrap, player sheet) wins over the
     // last drag value.
-    if (widget.state.subtitleScale != _scale) _scale = widget.state.subtitleScale;
+    if (widget.state.subtitleScale != _scale) {
+      _scale = widget.state.subtitleScale;
+    }
     if (widget.state.subtitleBottomPadding != _padding) {
       _padding = widget.state.subtitleBottomPadding;
     }
@@ -297,7 +461,9 @@ class _ReaderSectionState extends State<_ReaderSection> {
   @override
   void didUpdateWidget(covariant _ReaderSection oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.state.readerFontScale != _font) _font = widget.state.readerFontScale;
+    if (widget.state.readerFontScale != _font) {
+      _font = widget.state.readerFontScale;
+    }
     if (widget.state.rubyScale != _ruby) _ruby = widget.state.rubyScale;
   }
 
@@ -365,7 +531,9 @@ class _ReaderSectionState extends State<_ReaderSection> {
             key: const Key('reader-furigana-toggle'),
             contentPadding: EdgeInsets.zero,
             title: const Text('Furigana'),
-            subtitle: const Text('Ruby di atas kanji pada subtitle dan reader.'),
+            subtitle: const Text(
+              'Bacaan kecil di atas kanji.',
+            ),
             value: state.furiganaVisible,
             onChanged: (bool value) =>
                 state.setReaderPreferences(furigana: value),
@@ -466,9 +634,11 @@ class _DictionarySectionState extends State<DictionarySectionCard> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           if (progress != null) ...<Widget>[
-            Text(progress.operation == 'import'
-                ? 'Mengimpor kamus… ${(progress.fraction * 100).round()}%'
-                : 'Menyiapkan kamus…'),
+            Text(
+              progress.operation == 'import'
+                  ? 'Mengimpor kamus… ${(progress.fraction * 100).round()}%'
+                  : 'Menyiapkan kamus…',
+            ),
             const SizedBox(height: HiyoriSpace.xxs),
             LinearProgressIndicator(value: progress.fraction),
             const SizedBox(height: HiyoriSpace.sm),
@@ -500,7 +670,7 @@ class _DictionarySectionState extends State<DictionarySectionCard> {
                       onChanged: progress != null
                           ? null
                           : (bool value) =>
-                              state.setDictionaryEnabled(info, value),
+                                state.setDictionaryEnabled(info, value),
                     ),
                   ),
                   IconButton(
@@ -721,15 +891,15 @@ class _AnkiSectionState extends State<_AnkiSection> {
             isExpanded: true,
             initialValue: deckNames.contains(_deck) ? _deck : null,
             decoration: const InputDecoration(labelText: 'Deck tujuan'),
-            hint: Text(state.ankiStatus == AnkiStatus.ready
-                ? 'Otomatis (Hiyori)'
-                : 'Deck tersedia setelah AnkiDroid siap'),
+            hint: Text(
+              state.ankiStatus == AnkiStatus.ready
+                  ? 'Otomatis (Hiyori)'
+                  : 'Deck tersedia setelah AnkiDroid siap',
+            ),
             items: deckNames
                 .map(
-                  (String name) => DropdownMenuItem<String>(
-                    value: name,
-                    child: Text(name),
-                  ),
+                  (String name) =>
+                      DropdownMenuItem<String>(value: name, child: Text(name)),
                 )
                 .toList(),
             onChanged: (String? value) => setState(() => _deck = value ?? ''),
@@ -743,10 +913,8 @@ class _AnkiSectionState extends State<_AnkiSection> {
             hint: const Text('Otomatis (Hiyori)'),
             items: modelNames
                 .map(
-                  (String name) => DropdownMenuItem<String>(
-                    value: name,
-                    child: Text(name),
-                  ),
+                  (String name) =>
+                      DropdownMenuItem<String>(value: name, child: Text(name)),
                 )
                 .toList(),
             onChanged: (String? value) =>
@@ -766,10 +934,7 @@ class _AnkiSectionState extends State<_AnkiSection> {
               child: TextField(
                 key: Key('anki-field-$key'),
                 controller: _controllers[key],
-                decoration: InputDecoration(
-                  labelText: header,
-                  isDense: true,
-                ),
+                decoration: InputDecoration(labelText: header, isDense: true),
               ),
             ),
           const SizedBox(height: HiyoriSpace.sm),

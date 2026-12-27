@@ -74,6 +74,13 @@ class SettingsBackupTest {
     }
 
     @Test
+    fun `chosen scan folders are not replaced`() {
+        val backup = JSONObject().put("scan_settings", """{"folders":["content://lama"]}""")
+        assertTrue("scan_settings" in decode(backup))
+        assertFalse("scan_settings" in decode(backup, mapOf("scan_settings" to """{"folders":["content://baru"]}""")))
+    }
+
+    @Test
     fun `only a complete backup passes the check`() {
         fun zip(vararg entries: Pair<String, String>) = java.io.ByteArrayOutputStream().also { bytes ->
             java.util.zip.ZipOutputStream(bytes).use { zip ->

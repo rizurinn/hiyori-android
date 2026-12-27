@@ -33,6 +33,7 @@
 | **alpha11** | Library fed by the scan only, study charts | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 | **alpha12** | Live subtitle sync, rounder look, tabs keep their place | `EMULATOR QA PASSED` | Gate passed 2026-12-26, signed release built |
 | **0.7.0** | First stable release, checks-only CI | `EMULATOR QA PASSED` | Gate passed 2026-12-27, signed release built |
+| **0.8.0** | New look with Teru, review fixes, database tests | `EMULATOR QA PASSED` | Gate passed 2026-12-27, signed release built |
 
 ## Phase 1: Audit, Asset Slimming & Docs Reset
 - [x] Rewrite `CLAUDE.md` for the v2.0 video-player-first / hybrid online-offline architecture (done in `0b8e2d8`).
@@ -135,6 +136,19 @@ Driven by real-device QA on the Galaxy A05s (Android 15): portrait-first study l
 # v2.0 Execution Log
 
 > One entry per verified task. Quote the exact command and its result, or label the result `Not verified:`.
+
+### [2026-12-27] — 0.8.0 · New look, review fixes
+
+- [x] A deleted episode no longer hands its subtitle and position to another series: relinking needs the same length, and never takes over a video that was opened itself.
+- [x] Restoring a backup keeps the scan folders already chosen on the phone.
+- [x] Saving a word again without a translation keeps the one it had.
+- [x] `StoresTest` checks cards, reviews and a whole backup against real SQLite; CI runs it on an emulator.
+- [x] Four native commands nobody called are gone.
+- [x] New look: warm day and night palettes, sun yellow for the next thing to press, Nunito for Latin text, sky and mascot on the home page, stills for videos, one card to go on with, short word cards, grouped settings, Indonesian names throughout. The launcher icon is Teru, an original mascot; a character from an existing anime was asked for and declined because it belongs to its creator and this app is public.
+- [x] Download from 79.3 MB to 23.3 MB on arm64: one APK per processor, R8 (Java code 12.5 to 1.9 MB), unused icons left out, Dart symbols kept apart, native libraries compressed. The shrunk universal APK was tried on an emulator: scan, readings, JMdict download and lookup, card with audio and picture in AnkiDroid, review progress, backup and restore.
+- [x] Found on the way: opening a settings group rebuilt the editors below it and dropped what was typed; rows are keyed now.
+- Gate: `flutter analyze` — `No issues found!`; `flutter test` — `+249: All tests passed!`; `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` on JDK 21 — `BUILD SUCCESSFUL`, JVM 197 passed / 7 skipped / 0 failed, lint 0 errors / 71 warnings; wiring 4 passed; `StoresTest` — `OK (3 tests)`. Signed release versionCode 21, same certificate as 0.7.0: arm64-v8a 23281343 bytes `33e1d27deaf9702c5979ea29cd3bb24f245da92ce3da8dbb9ac4fa1ac670efa0`; armeabi-v7a 22812527 bytes `2c5cdfc56cbac92a592174f3d07d4d8b9f180a00fe0b317acf739755e76f4cba`; universal 37954321 bytes `9bd00ede357f4a793ba2b1236cc1a11772239ea0ecbea9e91292853740dbe9e8`. On an Android 15 emulator: update over 0.7.0 with its data, scan, stills, playback, both themes, landscape, launcher icon.
+- [ ] Not verified: a physical phone. The history still holds 60 videos; the owner left that finding open.
 
 ### [2026-12-27] — 0.7.0 · First stable release
 

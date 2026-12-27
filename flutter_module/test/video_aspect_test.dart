@@ -135,7 +135,7 @@ void main() {
     // UI uses.
     state.open(Destination.settings);
     await tester.pumpAndSettle();
-    expect(find.text('Hybrid controls'), findsOneWidget);
+    expect(find.byType(SettingsPage), findsOneWidget);
 
     // A theme change is the one thing that does rebuild MaterialApp.
     state.setThemeMode(HiyoriThemeMode.dark);

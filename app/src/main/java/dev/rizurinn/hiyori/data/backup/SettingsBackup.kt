@@ -18,6 +18,7 @@ object SettingsBackup {
     private const val SOURCES = "media_sources"
     private const val LEGACY_CARDS = "mining_cards"
     private const val POSITION = "position_"
+    private const val SCAN = "scan_settings"
 
     private val types: Map<String, Type> = buildMap {
         listOf(
@@ -30,7 +31,7 @@ object SettingsBackup {
         ).forEach { put(it, Type.FLOAT) }
         listOf(
             "study_language", "theme_mode", "anki_mapping", "subtitle_languages", "subtitle_placement",
-            "ai_target_language", "scan_settings", SOURCES, LEGACY_CARDS, JIMAKU_KEY,
+            "ai_target_language", SCAN, SOURCES, LEGACY_CARDS, JIMAKU_KEY,
         ).forEach { put(it, Type.STRING) }
     }
 
@@ -67,6 +68,8 @@ object SettingsBackup {
             }
         }
         values.keys.removeAll { it.startsWith(POSITION) && (current[it] as? Long ?: 0L) > 0L }
+        // Folder permissions do not travel, so folders already chosen here are worth more than old ones.
+        if (SCAN in current) values.remove(SCAN)
         if ((current[LEGACY_CARDS] as? String).orEmpty().length > 2) values.remove(LEGACY_CARDS)
         (values[SOURCES] as? String)?.let { text ->
             val here = MediaSourceStore.decode(current[SOURCES] as? String)

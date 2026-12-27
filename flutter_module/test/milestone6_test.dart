@@ -228,7 +228,7 @@ void main() {
       await tester.pumpWidget(_libraryHarness(state));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Episode 01'));
+      await tester.tap(find.text('Episode\u00A001'));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('relink-prompt')), findsOneWidget);
@@ -284,7 +284,7 @@ void main() {
       await tester.pumpWidget(_libraryHarness(state));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Episode 01'));
+      await tester.tap(find.text('Episode\u00A001'));
       await tester.pumpAndSettle();
 
       expect(find.text('Subtitle tidak dapat dibaca'), findsOneWidget);
@@ -341,7 +341,7 @@ void main() {
       await tester.pumpWidget(_libraryHarness(state));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Episode 01'));
+      await tester.tap(find.text('Episode\u00A001'));
       await tester.pumpAndSettle();
 
       expect(state.relinkPrompt, isNull);

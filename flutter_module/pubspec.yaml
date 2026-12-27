@@ -1,7 +1,7 @@
 name: hiyori_flutter
 description: Flutter presentation module for the Hiyori Android immersion player.
 publish_to: none
-version: 0.7.0+19
+version: 0.8.0+21
 
 environment:
   sdk: ^3.14.2
@@ -19,6 +19,17 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - fonts/OFL.txt
+  fonts:
+    - family: Nunito
+      fonts:
+        - asset: fonts/Nunito-500.ttf
+          weight: 500
+        - asset: fonts/Nunito-700.ttf
+          weight: 700
+        - asset: fonts/Nunito-800.ttf
+          weight: 800
   module:
     androidX: true
     androidPackage: dev.rizurinn.hiyori_flutter

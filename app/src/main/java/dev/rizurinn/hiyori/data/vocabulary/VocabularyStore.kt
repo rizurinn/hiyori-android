@@ -105,8 +105,9 @@ class VocabularyStore(
                 val existing = findId(record.expression, record.sentence, record.language)
                 if (existing > 0) {
                     values.remove("created_at")
-                    // Mining a known word again must not make it new.
+                    // Mining a known word again must not make it new, nor drop a translation it already has.
                     values.remove("learning_state")
+                    if (record.aiTranslation.isBlank()) values.remove("ai_translation")
                     db.update("vocabulary", values, "id = ?", arrayOf(existing.toString()))
                     existing
                 } else {

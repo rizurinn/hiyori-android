@@ -37,7 +37,6 @@ class _CardsPageState extends State<CardsPage> {
     }
   }
 
-
   @override
   void dispose() {
     state.removeListener(_onStateChanged);
@@ -102,130 +101,135 @@ class _CardsPageState extends State<CardsPage> {
   @override
   Widget build(BuildContext context) {
     final List<VocabularyEntry> entries = state.visibleVocabulary;
+    final bool ankiReady = state.ankiStatus == AnkiStatus.ready;
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(
+        HiyoriSpace.md,
+        HiyoriSpace.lg,
+        HiyoriSpace.md,
+        HiyoriSpace.xl,
+      ),
       children: <Widget>[
-        const PageHeader(eyebrow: 'Mining', title: 'Kata tersimpan'),
-        const SizedBox(height: 18),
-        TextField(
-          key: const Key('vocabulary-search'),
-          controller: _search,
-          textInputAction: TextInputAction.search,
-          onChanged: state.setVocabularyQuery,
-          decoration: InputDecoration(
-            hintText: 'Cari kata, arti, atau kalimat',
-            prefixIcon: const Icon(Icons.search_rounded),
-            suffixIcon: state.vocabularyQuery.isEmpty
-                ? null
-                : IconButton(
-                    tooltip: 'Hapus pencarian',
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () {
-                      _search.clear();
-                      state.setVocabularyQuery('');
-                    },
-                  ),
-          ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              child: PageHeader(
+                title: 'Kartu kata',
+                subtitle: state.vocabulary.isEmpty
+                    ? null
+                    : '${state.vocabulary.length} kata · '
+                          '${state.vocabularyCount(LearningState.known)} hafal',
+              ),
+            ),
+            PopupMenuButton<VoidCallback>(
+              key: const Key('cards-menu'),
+              tooltip: 'Impor dan ekspor',
+              icon: const Icon(Icons.more_vert_rounded),
+              onSelected: (VoidCallback action) => action(),
+              itemBuilder: (_) => <PopupMenuEntry<VoidCallback>>[
+                PopupMenuItem<VoidCallback>(
+                  value: state.importVocabularyBackup,
+                  child: const Text('Impor cadangan'),
+                ),
+                PopupMenuItem<VoidCallback>(
+                  value: state.exportVocabularyBackup,
+                  child: const Text('Cadangan JSON'),
+                ),
+                PopupMenuItem<VoidCallback>(
+                  value: state.shareVocabularyCsv,
+                  child: const Text('Bagikan CSV'),
+                ),
+              ],
+            ),
+          ],
         ),
-        const SizedBox(height: 12),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
+        if (state.vocabulary.isNotEmpty) ...<Widget>[
+          const SizedBox(height: HiyoriSpace.md),
+          Row(
+            spacing: HiyoriSpace.xs,
             children: <Widget>[
-              for (final VocabularyFilter filter in VocabularyFilter.values)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
+              Expanded(
+                child: FilledButton.icon(
+                  key: const Key('vocabulary-export-anki'),
+                  onPressed: _exporting || entries.isEmpty
+                      ? null
+                      : _exportVisible,
+                  icon: _exporting
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.style_outlined, size: 18),
+                  label: Text(
+                    _exporting
+                        ? 'Mengirim…'
+                        : 'Kirim ${entries.length} kata ke Anki',
+                  ),
+                ),
+              ),
+              IconButton.outlined(
+                key: const Key('anki-sync'),
+                tooltip: 'Ambil progres Anki',
+                onPressed: state.syncAnki,
+                icon: const Icon(Icons.sync_rounded),
+              ),
+            ],
+          ),
+          if (!ankiReady)
+            Padding(
+              padding: const EdgeInsets.only(top: HiyoriSpace.xs),
+              child: Text(
+                state.ankiStatus.label,
+                style: HiyoriTokens.of(context).text.labelMedium,
+              ),
+            ),
+          const SizedBox(height: HiyoriSpace.md),
+          TextField(
+            key: const Key('vocabulary-search'),
+            controller: _search,
+            textInputAction: TextInputAction.search,
+            onChanged: state.setVocabularyQuery,
+            decoration: InputDecoration(
+              hintText: 'Cari kata, arti, atau kalimat',
+              isDense: true,
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              suffixIcon: state.vocabularyQuery.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Hapus pencarian',
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () {
+                        _search.clear();
+                        state.setVocabularyQuery('');
+                      },
+                    ),
+            ),
+          ),
+          const SizedBox(height: HiyoriSpace.sm),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            child: Row(
+              spacing: HiyoriSpace.xs,
+              children: <Widget>[
+                for (final VocabularyFilter filter in VocabularyFilter.values)
+                  ChoiceChip(
                     key: Key('vocabulary-filter-${filter.name}'),
                     label: Text(
                       filter == VocabularyFilter.all
                           ? '${filter.label} (${state.vocabulary.length})'
-                          : '${filter.label} (${state.vocabularyCount(
-                              LearningState.values[filter.index - 1],
-                            )})',
+                          : '${filter.label} (${state.vocabularyCount(LearningState.values[filter.index - 1])})',
                     ),
                     selected: state.vocabularyFilter == filter,
                     onSelected: (_) => state.setVocabularyFilter(filter),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 12),
-        SectionCard(
-          title: 'AnkiDroid',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  HiyoriStatusBadge(
-                    status: switch (state.ankiStatus) {
-                      AnkiStatus.ready => HiyoriStatus.ready,
-                      AnkiStatus.notInstalled => HiyoriStatus.offline,
-                      AnkiStatus.permissionMissing => HiyoriStatus.pending,
-                      AnkiStatus.error => HiyoriStatus.error,
-                      AnkiStatus.unknown => HiyoriStatus.neutral,
-                    },
-                    label: state.ankiStatus.label,
-                  ),
-                  const Spacer(),
-                  Text(
-                    '${state.vocabulary.length} kata',
-                    style: HiyoriTokens.of(context).text.labelMedium,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: <Widget>[
-                  FilledButton.icon(
-                    key: const Key('vocabulary-export-anki'),
-                    onPressed: _exporting || entries.isEmpty
-                        ? null
-                        : _exportVisible,
-                    icon: _exporting
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.style_outlined),
-                    label: Text(
-                      _exporting
-                          ? 'Mengirim…'
-                          : 'Kirim ${entries.length} kata ke Anki',
-                    ),
-                  ),
-                  OutlinedButton.icon(
-                    key: const Key('anki-sync'),
-                    onPressed: state.vocabulary.isEmpty ? null : state.syncAnki,
-                    icon: const Icon(Icons.sync_rounded),
-                    label: const Text('Ambil progres Anki'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: state.importVocabularyBackup,
-                    icon: const Icon(Icons.file_upload_outlined),
-                    label: const Text('Impor cadangan'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: state.exportVocabularyBackup,
-                    icon: const Icon(Icons.save_alt_rounded),
-                    label: const Text('Cadangan JSON'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: state.shareVocabularyCsv,
-                    icon: const Icon(Icons.table_view_outlined),
-                    label: const Text('CSV'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
+          const SizedBox(height: HiyoriSpace.sm),
+        ],
         if (!state.bootstrapped)
           const HiyoriSkeletonList(rows: 4)
         else if (state.errorMessage != null)
@@ -235,17 +239,15 @@ class _CardsPageState extends State<CardsPage> {
           )
         else if (state.vocabulary.isEmpty)
           HiyoriEmptyState(
-            icon: Icons.bookmark_add_outlined,
             title: 'Belum ada kata tersimpan',
             message:
                 'Ketuk kata di subtitle atau transcript, lalu tekan Simpan di '
                 'kartu kamus. Kata muncul di sini dengan kalimat sumbernya.',
-            actionLabel: 'Buka library',
+            actionLabel: 'Buka beranda',
             onAction: () => state.open(Destination.library),
           )
         else if (entries.isEmpty)
           HiyoriEmptyState(
-            icon: Icons.search_off_rounded,
             title: 'Tidak ada hasil',
             message:
                 'Tidak ada kata yang cocok dengan pencarian atau filter ini.',
@@ -259,8 +261,9 @@ class _CardsPageState extends State<CardsPage> {
         else
           ...entries.map(
             (VocabularyEntry entry) => Padding(
-              padding: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.only(bottom: HiyoriSpace.xs),
               child: _VocabularyCard(
+                key: ValueKey<int>(entry.id),
                 entry: entry,
                 onEdit: () => _edit(entry),
                 onDelete: () => _delete(entry),
@@ -287,8 +290,10 @@ class _CardsPageState extends State<CardsPage> {
   }
 }
 
-class _VocabularyCard extends StatelessWidget {
+/// One word. Closed it shows what a glance needs; a tap opens sentence, source and actions.
+class _VocabularyCard extends StatefulWidget {
   const _VocabularyCard({
+    super.key,
     required this.entry,
     required this.onEdit,
     required this.onDelete,
@@ -303,135 +308,152 @@ class _VocabularyCard extends StatelessWidget {
   final VoidCallback onSendToAnki;
 
   @override
+  State<_VocabularyCard> createState() => _VocabularyCardState();
+}
+
+class _VocabularyCardState extends State<_VocabularyCard> {
+  bool _open = false;
+
+  @override
   Widget build(BuildContext context) {
     final HiyoriTokens tokens = HiyoriTokens.of(context);
     final HiyoriPalette palette = tokens.palette;
-    return Container(
-      padding: const EdgeInsets.all(HiyoriSpace.md),
-      decoration: BoxDecoration(
-        color: palette.surface,
+    final VocabularyEntry entry = widget.entry;
+    return Material(
+      color: palette.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: HiyoriRadius.cardAll,
-        border: Border.all(color: palette.border),
+        side: BorderSide(color: palette.border),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: Key('vocabulary-card-${entry.id}'),
+        onTap: () => setState(() => _open = !_open),
+        child: Padding(
+          padding: const EdgeInsets.all(HiyoriSpace.md),
+          child: AnimatedSize(
+            duration: HiyoriMotion.respect(context, HiyoriMotion.state),
+            curve: HiyoriMotion.enter,
+            alignment: Alignment.topCenter,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
                   children: <Widget>[
-                    Text(
-                      entry.expression,
-                      style: tokens.text.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.end,
+                            spacing: HiyoriSpace.xs,
+                            children: <Widget>[
+                              Text(
+                                entry.expression,
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  height: 1.3,
+                                  fontWeight: FontWeight.w700,
+                                  color: palette.textPrimary,
+                                ),
+                              ),
+                              if (entry.reading.isNotEmpty)
+                                Text(
+                                  entry.reading,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    height: 1.7,
+                                    color: palette.accent,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          if (entry.meaning.isNotEmpty)
+                            Text(
+                              entry.meaning,
+                              maxLines: _open ? null : 1,
+                              overflow: _open ? null : TextOverflow.ellipsis,
+                              style: tokens.text.bodyMedium,
+                            ),
+                        ],
                       ),
                     ),
-                    if (entry.reading.isNotEmpty)
-                      Text(
-                        entry.reading,
-                        style: tokens.text.bodyMedium?.copyWith(
-                          color: palette.accent,
-                        ),
-                      ),
+                    const SizedBox(width: HiyoriSpace.xs),
+                    _LearningChip(
+                      state: entry.learningState,
+                      onTap: widget.onCycleState,
+                    ),
                   ],
                 ),
-              ),
-              PopupMenuButton<String>(
-                key: Key('vocabulary-menu-${entry.id}'),
-                tooltip: 'Aksi kartu',
-                onSelected: (String value) {
-                  if (value == 'edit') onEdit();
-                  if (value == 'delete') onDelete();
-                },
-                itemBuilder: (BuildContext context) =>
-                    const <PopupMenuEntry<String>>[
-                      PopupMenuItem<String>(
-                        value: 'edit',
-                        child: Text('Edit kata'),
+                if (_open) ...<Widget>[
+                  if (entry.pitchAccent.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: HiyoriSpace.sm),
+                    PitchAccentBlock(
+                      positions: entry.pitchAccent,
+                      moraCount: _moraCount(
+                        entry.reading.isEmpty
+                            ? entry.expression
+                            : entry.reading,
                       ),
-                      PopupMenuItem<String>(
-                        value: 'delete',
-                        child: Text('Hapus kata'),
+                      showEnglish: false,
+                    ),
+                  ],
+                  if (entry.sentence.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: HiyoriSpace.sm),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: palette.surfaceSunken,
+                        borderRadius: HiyoriRadius.buttonAll,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(HiyoriSpace.sm),
+                        child: HiyoriJapaneseText(entry.sentence),
+                      ),
+                    ),
+                  ],
+                  if (entry.aiTranslation.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: HiyoriSpace.xs),
+                    Text(entry.aiTranslation, style: tokens.text.bodyMedium),
+                  ],
+                  if (entry.sourceTitle.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: HiyoriSpace.xs),
+                    Text(
+                      <String>[
+                        videoTitle(entry.sourceTitle),
+                        if (entry.hasTimestamp) formatTime(entry.startMs),
+                      ].join(' · '),
+                      style: tokens.text.labelMedium,
+                    ),
+                  ],
+                  const SizedBox(height: HiyoriSpace.xs),
+                  Row(
+                    children: <Widget>[
+                      TextButton.icon(
+                        key: Key('vocabulary-anki-${entry.id}'),
+                        onPressed: widget.onSendToAnki,
+                        icon: const Icon(Icons.style_outlined, size: 18),
+                        label: const Text('Kirim ke Anki'),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        key: Key('vocabulary-edit-${entry.id}'),
+                        tooltip: 'Edit kata',
+                        onPressed: widget.onEdit,
+                        icon: const Icon(Icons.edit_outlined),
+                      ),
+                      IconButton(
+                        key: Key('vocabulary-delete-${entry.id}'),
+                        tooltip: 'Hapus kata',
+                        onPressed: widget.onDelete,
+                        icon: const Icon(Icons.delete_outline_rounded),
                       ),
                     ],
-              ),
-            ],
-          ),
-          if (entry.pitchAccent.isNotEmpty) ...<Widget>[
-            const SizedBox(height: HiyoriSpace.xs),
-            PitchAccentBlock(
-              positions: entry.pitchAccent,
-              moraCount: _moraCount(
-                entry.reading.isEmpty ? entry.expression : entry.reading,
-              ),
-              showEnglish: false,
+                  ),
+                ],
+              ],
             ),
-          ],
-          const SizedBox(height: HiyoriSpace.sm),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              _LearningChip(state: entry.learningState, onTap: onCycleState),
-              TextButton.icon(
-                key: Key('vocabulary-anki-${entry.id}'),
-                onPressed: onSendToAnki,
-                icon: const Icon(Icons.style_outlined, size: 18),
-                label: const Text('Anki'),
-              ),
-            ],
           ),
-          if (entry.meaning.isNotEmpty) ...<Widget>[
-            const SizedBox(height: HiyoriSpace.xs),
-            Text(entry.meaning, style: tokens.text.bodyMedium),
-          ],
-          if (entry.sentence.isNotEmpty) ...<Widget>[
-            const SizedBox(height: HiyoriSpace.sm),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(
-                horizontal: HiyoriSpace.sm,
-                vertical: HiyoriSpace.xs,
-              ),
-              decoration: BoxDecoration(
-                color: palette.surfaceSunken,
-                borderRadius: BorderRadius.circular(HiyoriRadius.tag),
-                border: Border(left: BorderSide(color: palette.accent, width: 3)),
-              ),
-              child: HiyoriJapaneseText(
-                entry.sentence,
-                size: HiyoriType.bodySize,
-              ),
-            ),
-          ],
-          const SizedBox(height: HiyoriSpace.sm),
-          Row(
-            children: <Widget>[
-              Icon(
-                Icons.perm_media_outlined,
-                size: 14,
-                color: palette.textMuted,
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  <String>[
-                    if (entry.sourceTitle.isNotEmpty) entry.sourceTitle,
-                    if (entry.hasTimestamp)
-                      '${formatTime(entry.startMs)}–${formatTime(entry.endMs)}',
-                  ].join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: tokens.text.labelMedium,
-                ),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -471,12 +493,12 @@ class _LearningChip extends StatelessWidget {
       child: InkWell(
         key: const Key('vocabulary-state-chip'),
         onTap: onTap,
-        borderRadius: HiyoriRadius.tagAll,
+        borderRadius: HiyoriRadius.pillAll,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: HiyoriRadius.tagAll,
+            borderRadius: HiyoriRadius.pillAll,
             border: Border.all(color: border),
           ),
           child: Text(
@@ -597,7 +619,6 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
     );
   }
 }
-
 
 /// Settings card for the multi-platform BYOK AI assistant (Phase 6): an ordered
 /// profile list with per-platform enable/disable, priority reorder, edit, live

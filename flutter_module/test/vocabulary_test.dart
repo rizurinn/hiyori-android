@@ -151,7 +151,12 @@ Future<void> _openCards(WidgetTester tester) async {
   await _sizeSurface(tester);
   await tester.pumpWidget(const HiyoriApp());
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Cards'));
+  await tester.tap(find.widgetWithText(NavigationDestination, 'Kartu'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openGroup(WidgetTester tester, String group) async {
+  await tester.tap(find.byKey(Key('settings-group-$group')));
   await tester.pumpAndSettle();
 }
 
@@ -159,7 +164,7 @@ Future<void> _openSettings(WidgetTester tester) async {
   await _sizeSurface(tester);
   await tester.pumpWidget(const HiyoriApp());
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Settings'));
+  await tester.tap(find.widgetWithText(NavigationDestination, 'Pengaturan'));
   await tester.pumpAndSettle();
 }
 
@@ -179,8 +184,12 @@ void main() {
     expect(find.text('日和'), findsOneWidget);
     expect(find.text('ひより'), findsOneWidget);
     expect(find.text('fine weather'), findsOneWidget);
+    // A closed card stays short; a tap opens the sentence and its source.
+    expect(find.text('今日はいい日和ですね。'), findsNothing);
+    await tester.tap(find.byKey(const Key('vocabulary-card-1')));
+    await tester.pumpAndSettle();
     expect(find.text('今日はいい日和ですね。'), findsOneWidget);
-    expect(find.text('Episode 01.mkv · 00:12–00:16'), findsWidgets);
+    expect(find.text('Episode 01 · 00:12'), findsOneWidget);
     expect(find.byKey(const Key('vocabulary-search')), findsOneWidget);
   });
 
@@ -223,9 +232,9 @@ void main() {
   testWidgets('delete asks for confirmation before removing', (tester) async {
     await _openCards(tester);
 
-    await tester.tap(find.byKey(const Key('vocabulary-menu-1')));
+    await tester.tap(find.byKey(const Key('vocabulary-card-1')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Hapus kata').last);
+    await tester.tap(find.byKey(const Key('vocabulary-delete-1')));
     await tester.pumpAndSettle();
 
     expect(find.text('Hapus kata?'), findsOneWidget);
@@ -241,9 +250,9 @@ void main() {
   testWidgets('edit dialog saves the changed meaning', (tester) async {
     await _openCards(tester);
 
-    await tester.tap(find.byKey(const Key('vocabulary-menu-1')));
+    await tester.tap(find.byKey(const Key('vocabulary-card-1')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Edit kata'));
+    await tester.tap(find.byKey(const Key('vocabulary-edit-1')));
     await tester.pumpAndSettle();
 
     await tester.enterText(
@@ -274,6 +283,7 @@ void main() {
   ) async {
     await _openSettings(tester);
 
+    await _openGroup(tester, 'Tampilan');
     final Finder slider = find.byKey(const Key('reader-font-slider'));
     await tester.drag(slider, const Offset(60, 0));
     await tester.pumpAndSettle();
@@ -286,6 +296,7 @@ void main() {
   testWidgets('settings toggles furigana and pitch off', (tester) async {
     await _openSettings(tester);
 
+    await _openGroup(tester, 'Tampilan');
     final Finder toggle = find.byKey(const Key('reader-furigana-toggle'));
     await tester.tap(toggle);
     await tester.pumpAndSettle();
@@ -296,6 +307,7 @@ void main() {
 
   testWidgets('settings lists dictionaries and toggles one', (tester) async {
     await _openSettings(tester);
+    await _openGroup(tester, 'Kamus');
 
     final Finder toggle = find.byKey(const Key('dictionary-toggle-2'));
     expect(find.textContaining('275635 entri'), findsOneWidget);
@@ -312,6 +324,7 @@ void main() {
     tester,
   ) async {
     await _openSettings(tester);
+    await _openGroup(tester, 'AnkiDroid');
 
     final Finder save = find.byKey(const Key('anki-save-mapping'));
     expect(find.text('Hiyori'), findsWidgets);

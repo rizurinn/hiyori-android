@@ -1,6 +1,6 @@
 # Hiyori (日和): rencana produk
 
-Keadaan pada `0.7.0`. Riwayat tiap versi ada di [MILESTONES.md](../MILESTONES.md), rincian fitur di [README.md](../README.md).
+Keadaan pada `0.8.0`. Riwayat tiap versi ada di [MILESTONES.md](../MILESTONES.md), rincian fitur di [README.md](../README.md).
 
 ## Untuk siapa dan untuk apa
 

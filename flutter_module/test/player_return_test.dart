@@ -74,6 +74,12 @@ void main() {
     tester,
   ) async {
     await render(tester, SettingsPage(state: state));
+    // Nothing loads until its group is opened.
+    expect(calls.where((name) => name == 'aiProfiles'), isEmpty);
+    for (final group in ['AnkiDroid', 'Terjemahan AI', 'Kamus', 'Pemutar dan subtitle']) {
+      await tester.tap(find.byKey(Key('settings-group-$group')));
+      await tester.pumpAndSettle();
+    }
     final scroll = tester
         .state<ScrollableState>(
           find
@@ -160,7 +166,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     calls.clear();
-    await tester.tap(find.byTooltip('Cari subtitle online'));
+    await tester.tap(find.byTooltip('Menu video').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cari subtitle online'));
     await tester.pumpAndSettle();
     expect(find.byType(SubtitleSearchPanel), findsOneWidget);
     expect(state.subtitleSearchQuery, '12');
