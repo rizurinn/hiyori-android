@@ -171,4 +171,15 @@ flutter_module/test/                (widget + unit tests)
 - The subtitle offset is one value for all videos.
 - Dictionaries with structured glosses, among them most monolingual Yomichan ones, import without meanings.
 - Release APKs come per processor: `arm64-v8a` for nearly every phone since 2017 (about 23 MB), `armeabi-v7a` for older ones, and `universal` (about 38 MB) when unsure. Over half of the smallest one is the offline reading dictionary.
-- The repository has no final open-source licence; treat it as not licensed for redistribution until a licence file is added.
+
+## Licence
+
+Copyright (C) 2026 rizurinn. Hiyori is free software under the [GNU General Public License, version 3](LICENSE). You may use, modify and share it, including for a fee. Whoever passes on Hiyori or a modified version must do so under the same licence and provide the source code. There is no warranty.
+
+## Credits
+
+- [jidoujisho](https://github.com/arianneorpilla/jidoujisho) by arianneorpilla (GPL-3.0): `Deinflector.kt` and `DeinflectRules.kt` are ported from it. Its AnkiDroid flow was a reference.
+- [Yomichan](https://github.com/FooSoft/yomichan) by FooSoft (GPL-3.0): origin of those deinflection rules, and of the dictionary format Hiyori imports.
+- [Miteiru](https://github.com/hockyy/miteiru) by hockyy: inspiration for the reading and pitch-accent display.
+- [JMdict](https://www.edrdg.org/edrdg/licence.html) by the Electronic Dictionary Research and Development Group, in the [jmdict-yomitan](https://github.com/yomidevs/jmdict-yomitan) edition.
+- Kuromoji and IPADIC, Media3, Flutter and the Nunito font: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

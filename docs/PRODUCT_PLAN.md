@@ -51,6 +51,4 @@ Streaming dari layanan ber-DRM, sinkronisasi cloud, komunitas, serta versi iOS, 
 
 ## Lisensi
 
-Hiyori ditulis sendiri. jidoujisho (GPL-3.0) dan Miteiru (CC BY-NC-SA 4.0) menjadi rujukan alur dan tampilan, bukan sumber kode. JMdict berlisensi EDRDG, dan IPADIC dibawa oleh Kuromoji beserta berkas `NOTICE`-nya.
-
-Repositori belum punya lisensi sendiri. Memilih lisensi dan menyusun daftar atribusi pihak ketiga masih harus dikerjakan.
+Hiyori memakai GPL-3.0 (`LICENSE`), karena aturan deinfleksinya diporting dari jidoujisho dan Yomichan yang juga GPL-3.0. Lisensi ini membolehkan penjualan, asal kode sumber ikut diberikan dengan lisensi yang sama. Kode Miteiru (CC BY-NC-SA 4.0) tidak boleh disalin ke sini karena larangan komersialnya bertentangan dengan GPL. Kredit ada di `README.md`, lisensi pustaka di `THIRD_PARTY_NOTICES.md`.

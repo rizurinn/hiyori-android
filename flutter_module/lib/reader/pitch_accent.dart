@@ -18,8 +18,7 @@ PitchAccentPattern? pitchPatternFor(List<int> positions, int moraCount) {
   return PitchAccentPattern.nakadaka;
 }
 
-/// Mora step-line diagram: the pitch contour of a word, drawn as the little
-/// staircase miteiru shows next to a definition.
+/// Mora step-line diagram: the pitch contour of a word.
 ///
 /// Low mora sit on the lower rail, high mora on the upper rail, and the accent
 /// core is underlined. Every colour comes from the M1 palette, so it reads in
@@ -48,7 +47,7 @@ class PitchAccentDiagram extends StatelessWidget {
       PitchAccentPattern.odaka => palette.pitchOdaka,
     };
     return Semantics(
-      label: 'Pitch accent: ${pattern.englishLabel}',
+      label: 'Pitch accent: ${pattern.meaning}',
       child: SizedBox(
         height: height,
         width: math.max(60, moraCount * 18.0 + 24),
@@ -135,12 +134,12 @@ class PitchAccentBlock extends StatelessWidget {
     super.key,
     required this.positions,
     required this.moraCount,
-    this.showEnglish = false,
+    this.showMeaning = false,
   });
 
   final List<int> positions;
   final int moraCount;
-  final bool showEnglish;
+  final bool showMeaning;
 
   @override
   Widget build(BuildContext context) {
@@ -154,7 +153,7 @@ class PitchAccentBlock extends StatelessWidget {
         HiyoriPitchAccentTag(
           pattern: pattern,
           accentPattern: positions.first,
-          showEnglish: showEnglish,
+          showMeaning: showMeaning,
         ),
         PitchAccentDiagram(positions: positions, moraCount: moraCount),
       ],

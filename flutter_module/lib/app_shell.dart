@@ -42,19 +42,10 @@ const hiyoriSystemChannel = MethodChannel('dev.rizurinn.hiyori/system');
 HiyoriPalette _paletteOf(BuildContext context) =>
     HiyoriTokens.of(context).palette;
 
-/// Morae in [reading]: a small kana merges into the mora before it, so
-/// きょう is two morae and がっこう is four (`っ` stays out of the merge set,
-/// matching miteiru's `splitIntoMorae`).
-int _moraCount(String reading) {
-  const String small = 'ゃゅょぁぃぅぇぉゎゕゖャュョァィゥェォヮヵヶ';
-  int count = 0;
-  for (final int rune in reading.runes) {
-    final String char = String.fromCharCode(rune);
-    if (count > 0 && small.contains(char)) continue;
-    count++;
-  }
-  return count;
-}
+/// Morae in [reading]: a small kana belongs to the mora before it, so きょう is
+/// two morae, but っ counts, so がっこう is four.
+int _moraCount(String reading) =>
+    RegExp('.[ゃゅょぁぃぅぇぉゎゕゖャュョァィゥェォヮヵヶ]*').allMatches(reading).length;
 
 enum StudyLanguage {
   japanese('JAPANESE', 'Japanese', '日本語'),

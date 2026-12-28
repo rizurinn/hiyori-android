@@ -395,7 +395,7 @@ class _VocabularyCardState extends State<_VocabularyCard> {
                             ? entry.expression
                             : entry.reading,
                       ),
-                      showEnglish: false,
+                      showMeaning: false,
                     ),
                   ],
                   if (entry.sentence.isNotEmpty) ...<Widget>[

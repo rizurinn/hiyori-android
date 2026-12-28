@@ -248,15 +248,15 @@ void main() {
           const HiyoriPitchAccentTag(
             pattern: PitchAccentPattern.odaka,
             accentPattern: 3,
-            showEnglish: true,
+            showMeaning: true,
           ),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('[3] 尾高 odaka (tail-high)'), findsOneWidget);
+      expect(find.text('[3] 尾高 odaka, tinggi sampai akhir'), findsOneWidget);
     });
 
-    testWidgets('uses the miteiru pill colour for the pattern', (
+    testWidgets('uses the palette colour for the pattern', (
       WidgetTester tester,
     ) async {
       await tester.pumpWidget(

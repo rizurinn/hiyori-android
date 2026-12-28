@@ -3,7 +3,7 @@ package dev.rizurinn.hiyori.data.vocabulary
 import dev.rizurinn.hiyori.data.dictionary.MiniJson
 
 /**
- * Learning state, matching `miteiru`'s `state0`/`state1`/`state2` triad:
+ * Learning state:
  * `0` still unknown, `1` learning, `2` known.
  */
 object LearningState {

@@ -5,7 +5,7 @@ import 'hiyori_tokens.dart';
 
 /// Builds the two [ThemeData] instances Hiyori runs on.
 ///
-/// `HiyoriTheme.light()` is the miteiru study desk (paper blue), `HiyoriTheme.dark()`
+/// `HiyoriTheme.light()` is the study desk (warm paper), `HiyoriTheme.dark()`
 /// is the cinema shell. Both register [HiyoriTokens] so widgets read
 /// `HiyoriTokens.of(context).palette` instead of a constant.
 abstract final class HiyoriTheme {

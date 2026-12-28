@@ -11,8 +11,7 @@ import 'teru.dart';
 /// Loading and empty/error surfaces are first-class here because every screen
 /// must render them without crashing.
 
-/// Paper, sunken or floating shell. Matches miteiru's `UI_PANEL_VARIANTS`
-/// (`default` / `plain` / `live`) and adds the dark shell used by the player.
+/// Paper, sunken, or the dark shell used by the player.
 enum HiyoriCardVariant { paper, sunken, shell }
 
 /// A section panel with an optional header rail.
@@ -312,28 +311,26 @@ class HiyoriStatusBadge extends StatelessWidget {
   };
 }
 
-/// miteiru's four pitch patterns, with the wording from
-/// `main/language/pitchAccent.ts` (`PITCH_PATTERN_LABEL` / `PITCH_PATTERN_EN`).
+/// The four pitch patterns of Tokyo Japanese.
 enum PitchAccentPattern {
-  heiban('平板', 'heiban (flat)'),
-  atamadaka('頭高', 'atamadaka (head-high)'),
-  nakadaka('中高', 'nakadaka (middle-high)'),
-  odaka('尾高', 'odaka (tail-high)');
+  heiban('平板', 'heiban, datar'),
+  atamadaka('頭高', 'atamadaka, tinggi di awal'),
+  nakadaka('中高', 'nakadaka, tinggi di tengah'),
+  odaka('尾高', 'odaka, tinggi sampai akhir');
 
-  const PitchAccentPattern(this.japaneseLabel, this.englishLabel);
+  const PitchAccentPattern(this.japaneseLabel, this.meaning);
 
   final String japaneseLabel;
-  final String englishLabel;
+  final String meaning;
 }
 
-/// A pitch-accent pill in miteiru's colours: emerald / rose / amber / violet,
-/// the same mapping `PitchAccentSection.tsx` uses.
+/// A pitch-accent pill; each pattern has its own colour in the palette.
 class HiyoriPitchAccentTag extends StatelessWidget {
   const HiyoriPitchAccentTag({
     super.key,
     required this.pattern,
     this.accentPattern,
-    this.showEnglish = false,
+    this.showMeaning = false,
   });
 
   final PitchAccentPattern pattern;
@@ -341,7 +338,7 @@ class HiyoriPitchAccentTag extends StatelessWidget {
   /// The numeric accent pattern (e.g. `0`, `1`, `3`), shown before the label
   /// when the dictionary supplies one.
   final int? accentPattern;
-  final bool showEnglish;
+  final bool showMeaning;
 
   @override
   Widget build(BuildContext context) {
@@ -385,7 +382,7 @@ class HiyoriPitchAccentTag extends StatelessWidget {
         <String>[
           if (accentPattern != null) '[$accentPattern]',
           pattern.japaneseLabel,
-          if (showEnglish) pattern.englishLabel,
+          if (showMeaning) pattern.meaning,
         ].join(' '),
         style: (tokens.text.labelSmall ?? const TextStyle()).copyWith(
           color: fg,

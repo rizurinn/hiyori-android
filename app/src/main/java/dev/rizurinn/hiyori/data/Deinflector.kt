@@ -1,3 +1,4 @@
+// Copyright (C) 2016-2022 Yomichan Authors, and the jidoujisho authors. GPL-3.0, see LICENSE.
 package dev.rizurinn.hiyori.data
 
 /**

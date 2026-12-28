@@ -2,7 +2,7 @@ package dev.rizurinn.hiyori.data.anki
 
 import dev.rizurinn.hiyori.data.vocabulary.VocabularyRecord
 
-/** The note fields Hiyori can fill, mirroring jidoujisho's export field set. */
+/** The note fields Hiyori can fill. */
 enum class AnkiField(val key: String, val defaultHeader: String, val description: String) {
     WORD("word", "Word", "Target expression"),
     READING("reading", "Reading", "Kana reading"),
@@ -133,13 +133,8 @@ object AnkiNoteBuilder {
     fun pitchHtml(accent: Int, mora: List<String>): String {
         if (mora.isEmpty()) return ""
         return mora.mapIndexed { index, char ->
-            // Port of miteiru's isMoraHigh: heiban rises after the first mora,
-            // atamadaka keeps only the first high, nakadaka/odaka keep 2..accent.
-            val high = when {
-                accent <= 0 -> index >= 1
-                accent == 1 -> index == 0
-                else -> index in 1 until accent
-            }
+            // Tokyo accent: the pitch changes after the first mora, and falls after mora [accent].
+            val high = if (index == 0) accent == 1 else accent <= 0 || index < accent
             val style = when {
                 index == accent - 1 && accent > 0 ->
                     "text-decoration:underline;font-weight:600;"
@@ -153,21 +148,11 @@ object AnkiNoteBuilder {
     /**
      * Splits kana into mora. Small ゃゅょ and ぁぃぅぇぉ merge into the previous mora,
      * but っ/ッ (促音) is a mora of its own, so がっこう has four: が・っ・こ・う.
-     * Matches `miteiru/main/language/pitchAccent.ts` (`splitIntoMorae`), whose small
-     * kana set deliberately leaves out っ.
      */
-    fun moraSplit(reading: String): List<String> {
-        val small = "ゃゅょぁぃぅぇぉゎゕゖャュョァィゥェォヮヵヶ"
-        val mora = ArrayList<String>()
-        for (char in reading) {
-            if (mora.isNotEmpty() && small.contains(char)) {
-                mora[mora.size - 1] = mora.last() + char
-            } else {
-                mora += char.toString()
-            }
-        }
-        return mora
-    }
+    fun moraSplit(reading: String): List<String> =
+        moraRegex.findAll(reading).map { it.value }.toList()
+
+    private val moraRegex = Regex(".[ゃゅょぁぃぅぇぉゎゕゖャュョァィゥェォヮヵヶ]*")
 
     fun pitchPattern(accent: Int, moraCount: Int): PitchPattern = when {
         accent <= 0 -> PitchPattern.HEIBAN

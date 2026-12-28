@@ -137,6 +137,14 @@ Driven by real-device QA on the Galaxy A05s (Android 15): portrait-first study l
 
 > One entry per verified task. Quote the exact command and its result, or label the result `Not verified:`.
 
+### [2026-12-27] — GPL-3.0 licence and credits (after 0.8.0, not released)
+
+- [x] `LICENSE` is the GPL-3.0 text. A noncommercial licence was asked for first, but the deinflector is ported from jidoujisho and Yomichan, which are GPL-3.0 and allow no such restriction. The owner chose GPL-3.0 over replacing that code.
+- [x] Credits in `README.md`, library licences in `THIRD_PARTY_NOTICES.md`, copyright lines in `Deinflector.kt` and `DeinflectRules.kt`.
+- [x] The mora and pitch helpers based on Miteiru (CC BY-NC-SA, not compatible with the GPL) are rewritten with the same results; the pitch pattern descriptions are Indonesian now.
+- Gate on JDK 21: `flutter analyze` — `No issues found!`; `flutter test` — `+249: All tests passed!`; `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` — `BUILD SUCCESSFUL`, JVM 197 passed / 7 skipped / 0 failed, lint 0 errors / 71 warnings; wiring 4 passed.
+- [ ] Not verified: this build on an emulator or a phone.
+
 ### [2026-12-27] — 0.8.0 · New look, review fixes
 
 - [x] A deleted episode no longer hands its subtitle and position to another series: relinking needs the same length, and never takes over a video that was opened itself.
